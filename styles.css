@@ -77,6 +77,10 @@ h2 {
   color: #9db2eb;
 }
 
+#musicToggleBtn {
+  margin: 0 0 12px;
+}
+
 label,
 small {
   display: block;
@@ -401,7 +405,7 @@ button:hover {
   position: absolute;
   top: 10px;
   right: 10px;
-  z-index: 7;
+  z-index: 14;
   width: 36px;
   height: 36px;
   display: grid;

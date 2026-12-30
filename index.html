@@ -19,7 +19,7 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Press+Start+2P&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=34" />
+    <link rel="stylesheet" href="./styles.css?v=36" />
   </head>
   <body>
     <!-- Playgama / ISL Safari landscape fullscreen shell -->
@@ -95,6 +95,7 @@
           <button id="settingsCloseBtn" type="button">Close</button>
         </div>
         <p class="subtitle">Online: you get a 5-digit code automatically — no account or email.</p>
+        <button id="musicToggleBtn" type="button" aria-pressed="true">Music: On</button>
         <div id="optionalAccountPanel" class="optional-account-panel" hidden>
           <p class="friends-hint">Optional (disabled for now): email profile and friends list.</p>
           <div class="profile">
@@ -124,7 +125,7 @@
         </div>
         <div class="controls">
           <button id="singleBtn" type="button">1 Player</button>
-          <button id="multiBtn" type="button">Local</button>
+          <button id="multiBtn" type="button">Local / Multiplayer</button>
           <button id="onlineBtn" type="button">Online</button>
           <button id="restartBtn" type="button">Restart Match</button>
         </div>
@@ -141,9 +142,10 @@
       <p>Tap here or scroll down to hide the browser bars</p>
     </div>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="./addonCatalog.js?v=24"></script>
+    <script src="./addonCatalog.js?v=30"></script>
     <script src="./fighters.js?v=11"></script>
     <script src="./safariFullscreen.js?v=3"></script>
-    <script src="./game.js?v=84"></script>
+    <script src="./themeMusic.js?v=1"></script>
+    <script src="./game.js?v=93"></script>
   </body>
   </html>

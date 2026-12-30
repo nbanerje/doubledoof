@@ -51,7 +51,7 @@ const {
   shootSnake,
   poundSnakes,
   weaponDamage,
-  weaponBonusHp,
+  loadoutBonusHp,
   startingAbilitySlots,
   characterAllowed,
   weaponAllowed,
@@ -76,7 +76,8 @@ const MELEE_KNOCKBACK_PX = 50;
 const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_PX = 70;
 const STAFF_COOLDOWN_MS = 800;
-const SWORD_COOLDOWN_MS = 450;
+const SWORD_COOLDOWN_MS = 0;
+const SWORD_SWING_MS = 160;
 const MIN_MELEE_COOLDOWN_MS = 300;
 const WINS_TO_END_MATCH = 10;
 const ORB_DAMAGE_MIN = 10;
@@ -306,7 +307,7 @@ function weaponStatsForId(id) {
   if (id === "staff") {
     return { id: "staff", damage: STAFF_DAMAGE, knockback: STAFF_KNOCKBACK_PX, cooldownMs: STAFF_COOLDOWN_MS, rangeScale: 1 };
   }
-  return { id: "sword", damage: 8, knockback: MELEE_KNOCKBACK_PX, cooldownMs: SWORD_COOLDOWN_MS, rangeScale: 1 };
+  return { id: "sword", damage: 8, knockback: MELEE_KNOCKBACK_PX, cooldownMs: SWORD_COOLDOWN_MS, swingDurationMs: SWORD_SWING_MS, rangeScale: 1 };
 }
 
 function normalizeLevelIndex(idx) {
@@ -409,7 +410,7 @@ function chargedShotFromHeldMs(heldMs) {
 }
 
 function playerMaxHp(p) {
-  return (p.maxHealth != null && p.maxHealth > 0 ? p.maxHealth : 100) + weaponBonusHp(p.weapon);
+  return (p.maxHealth != null && p.maxHealth > 0 ? p.maxHealth : 100) + loadoutBonusHp(p.character, p.weapon);
 }
 
 function playerAmmoMax(p) {
@@ -857,6 +858,8 @@ function resetOnlineMatch(room) {
     bindWaitIdx: -1,
     crownCeremony: null,
     suplex: null,
+    matchOver: false,
+    rematchReady: [false, false],
   });
 }
 
@@ -969,6 +972,8 @@ function createHostRoom(hostUserId, hostSocketId) {
     roundResult: null,
     crownCeremony: null,
     bindWaitIdx: -1,
+    matchOver: false,
+    rematchReady: [false, false],
   });
   io.to(hostSocketId).emit("match:start", { roomId, playerIndex: 0 });
   return roomId;
@@ -1045,7 +1050,7 @@ app.put("/api/addon-config", async (req, res) => {
 
 // Only the game's public files are served; server code and config stay private.
 const PUBLIC_FILES = new Set([
-  "index.html", "styles.css", "game.js", "addonCatalog.js", "fighters.js", "safariFullscreen.js",
+  "index.html", "styles.css", "game.js", "addonCatalog.js", "fighters.js", "safariFullscreen.js", "themeMusic.js",
   "config.html", "config.css", "config.js", "manifest.webmanifest",
   "favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
 ]);
@@ -1384,10 +1389,10 @@ function finishOnlineRound(room) {
     loserScore: room.players[loserIdx].score,
   };
   if (s0 >= WINS_TO_END_MATCH || s1 >= WINS_TO_END_MATCH) {
-    resetOnlineMatch(room);
-    room.levelIndex = nextLevelIndex(room.levelIndex);
-    room.intermissionStartedAt = Date.now();
-    room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
+    room.matchOver = true;
+    room.rematchReady = [false, false];
+    room.intermissionStartedAt = 0;
+    room.lockUntil = Date.now() + 24 * 60 * 60 * 1000;
     return;
   }
   room.round += 1;
@@ -1503,6 +1508,7 @@ function updateRoom(room) {
     updateCrownCeremony(room, platforms, now);
     return;
   }
+  if (room.matchOver) return;
   if (room.buffPickActive) {
     // Players have unlimited time; only auto-pick if the loser has left the room.
     if (!room.players[room.buffPickLoser]?.socketId) {
@@ -1642,7 +1648,7 @@ function updateRoom(room) {
       at.fireNextDamageAt = now;
     }
     const flame = fireBreathRectForPlayer(at);
-    killSnakesIn(room.snakes, flame, platforms, bodyRect(at));
+    killSnakesIn(room.snakes, flame, platforms, bodyRect(at), `fire:${ai}:${at.fireSnakeSeq || 0}`);
     const burning = rectsOverlap(flame, bodyRect(def)) && !platformBlocksHit(room, at, def, platforms);
     while (at.fireNextDamageAt <= now) {
       if (burning) {
@@ -1841,6 +1847,8 @@ setInterval(() => {
       buffPickInputUnlocked: room.buffPickInputUnlocked,
       buffPickOptions: room.buffPickOptions,
       roundResult: room.roundResult,
+      matchOver: !!room.matchOver,
+      rematchWaiting: !!room.matchOver && Array.isArray(room.rematchReady) && room.rematchReady.some(Boolean),
       crownCeremony: room.crownCeremony && {
         winnerIdx: room.crownCeremony.winnerIdx,
         kept: room.crownCeremony.kept,
@@ -2030,9 +2038,24 @@ io.on("connection", (socket) => {
       room.blueMeleeBurstHits = (room.blueMeleeBurstHits || 0) + grant;
     });
 
+    socket.on("match:again", () => {
+      const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
+      if (!room || !room.matchOver) return;
+      const idx = room.players.findIndex((p) => p.socketId === socket.id);
+      if (idx < 0) return;
+      room.rematchReady[idx] = true;
+      if (!room.players[0].socketId || !room.players[1].socketId) return;
+      if (!room.rematchReady[0] || !room.rematchReady[1]) return;
+      resetOnlineMatch(room);
+      room.roundResult = null;
+      room.levelIndex = nextLevelIndex(room.levelIndex);
+      room.intermissionStartedAt = Date.now();
+      room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
+    });
+
     socket.on("match:input", (payload) => {
       const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
-      if (!room) return;
+      if (!room || room.matchOver) return;
       const idx = room.players.findIndex((p) => p.socketId === socket.id);
       const player = room.players[idx];
       const enemy = room.players[idx === 0 ? 1 : 0];
@@ -2081,7 +2104,11 @@ io.on("connection", (socket) => {
         if (attackerInFire) return;
         const weaponStats = weaponStatsForId(player.weapon);
         const cdMult = player.meleeCooldownMult != null ? player.meleeCooldownMult : 1;
-        const cooldownMs = Math.max(MIN_MELEE_COOLDOWN_MS, Math.round(weaponStats.cooldownMs * cdMult));
+        const scaledCooldown = Math.round((weaponStats.cooldownMs || 0) * cdMult);
+        const swingScale = player.meleeSwingScale != null ? player.meleeSwingScale : 1;
+        const cooldownMs = scaledCooldown <= 0
+          ? Math.max(1, Math.round((weaponStats.swingDurationMs || SWORD_SWING_MS) * swingScale))
+          : Math.max(MIN_MELEE_COOLDOWN_MS, scaledCooldown);
         const now = Date.now();
         // Small allowance for network jitter between two inputs.
         if (now - (player.lastMeleeAt || 0) < cooldownMs - 50) return;
@@ -2096,7 +2123,8 @@ io.on("connection", (socket) => {
         player.x = clampPlayerX(player.x + cobraStrikeDistance(player, enemy, weaponStats, PLAYER_BODY_H, now));
         const spit = createVenomSpit(player, weaponStats, PLAYER_BODY_W, now);
         if (spit) room.projectiles.push({ ...spit, targetIdx: idx === 0 ? 1 : 0 });
-        killSnakesIn(room.snakes, meleeSnakeArea(player, weaponStats, PLAYER_BODY_W, PLAYER_BODY_H), roomPlatforms(room), bodyRect(player));
+        player.meleeSnakeSeq = (player.meleeSnakeSeq || 0) + 1;
+        killSnakesIn(room.snakes, meleeSnakeArea(player, weaponStats, PLAYER_BODY_W, PLAYER_BODY_H), roomPlatforms(room), bodyRect(player), `melee:${idx}:${player.meleeSnakeSeq}`);
         if (meleeConnects(player, enemy, weaponStats, PLAYER_BODY_H) && !platformBlocksHit(room, player, enemy)) {
           applyWeaponHit(room, idx, weaponStats, now, player.facing || 1);
         }
@@ -2166,6 +2194,7 @@ io.on("connection", (socket) => {
         player.fireBreathing = true;
         player.fireStartAt = Date.now();
         player.fireNextDamageAt = Date.now();
+        player.fireSnakeSeq = (player.fireSnakeSeq || 0) + 1;
         player.charging = false;
       }
       if (payload.action === "fireEnd") {

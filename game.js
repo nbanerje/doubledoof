@@ -511,7 +511,7 @@ const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_VX = 70;
 const STAFF_COOLDOWN_MS = 800;
 const STAFF_SWING_DURATION_MS = 220;
-const SWORD_COOLDOWN_MS = 450;
+const SWORD_COOLDOWN_MS = 0;
 const MIN_MELEE_COOLDOWN_MS = 300;
 const STAFF_SWING_FRAMES = 5;
 /** Swing arc in facing space: positive points down, negative points up. */
@@ -1471,15 +1471,10 @@ function commitRemap() {
   teardownRemapWizard();
   clearArcadeExtra();
   if (t === "online") {
-    enterOnlineFromSetup();
+    continueAfterControls(0);
     return;
   }
-  if (t === "p0") {
-    if (mode === "multi") setArcadeStep("controls_p2");
-    else launchLocalRoundFromSetup();
-    return;
-  }
-  launchLocalRoundFromSetup();
+  continueAfterControls(t === "p1" ? 1 : 0);
 }
 
 function startRemapWizard(playerIdx) {
@@ -1575,14 +1570,12 @@ function renderControlChoiceScreen(playerIdx) {
     };
     picker.scroller.addEventListener("scroll", sync, { passive: true });
     sync();
-    if (playerIdx === 1) {
-      const back = document.createElement("button");
-      back.type = "button";
-      back.className = "swipe-picker-back";
-      back.dataset.action = "bind1_back";
-      back.textContent = "Back";
-      picker.actions.insertBefore(back, picker.choose);
-    }
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "swipe-picker-back";
+    back.dataset.action = playerIdx === 0 ? "bind0_back" : "bind1_back";
+    back.textContent = "Back";
+    picker.actions.insertBefore(back, picker.choose);
     arcadeActionsEl.appendChild(picker.root);
   } else {
     const keep = document.createElement("button");
@@ -1598,13 +1591,11 @@ function renderControlChoiceScreen(playerIdx) {
     map.textContent = "Create new mapping";
     arcadeActionsEl.appendChild(map);
 
-    if (playerIdx === 1) {
-      const back = document.createElement("button");
-      back.type = "button";
-      back.dataset.action = "bind1_back";
-      back.textContent = "Back";
-      arcadeActionsEl.appendChild(back);
-    }
+    const back = document.createElement("button");
+    back.type = "button";
+    back.dataset.action = playerIdx === 0 ? "bind0_back" : "bind1_back";
+    back.textContent = "Back";
+    arcadeActionsEl.appendChild(back);
   }
 
   overlayEl.classList.remove("hidden");
@@ -1614,7 +1605,7 @@ function renderOnlineControlChoice() {
   stepLabelEl.textContent = "Control setup";
   arcadeTitleEl.textContent = "Your keys (online)";
   arcadeTextEl.textContent =
-    "Map movement, jump, melee, and orb before you enter the lobby. These keys apply on blue or red side.";
+    "Map movement, jump, melee, and orb first. Then pick a power and map its key. These keys apply on blue or red side.";
   arcadeActionsEl.innerHTML = "";
   if (arcadeExtraEl) arcadeExtraEl.innerHTML = `<p class="arcade-bind-summary">${describeOnlineBindings()}</p>`;
 
@@ -1631,6 +1622,12 @@ function renderOnlineControlChoice() {
   map.textContent = "Create new mapping";
   arcadeActionsEl.appendChild(map);
 
+  const back = document.createElement("button");
+  back.type = "button";
+  back.dataset.action = "online_bind_back";
+  back.textContent = "Back";
+  arcadeActionsEl.appendChild(back);
+
   overlayEl.classList.remove("hidden");
 }
 
@@ -1646,10 +1643,10 @@ function playerLabelForSetup(playerIdx) {
 function characterPowerText(opt) {
   if (opt.id === AddonCatalog.SNAKE_FIGHTER.id) {
     const lock = opt.enabled ? "" : `Unlocks at Level ${AddonCatalog.SNAKE_FIGHTER.unlockLevel}. `;
-    return `${lock}Cobra fighter who starts every match with two abilities. Uses the sword, staff, or Snake weapon.`;
+    return `${lock}Cobra fighter with +${AddonCatalog.SNAKE_FIGHTER.bonusHp} max health, or +${AddonCatalog.SNAKE_FIGHTER.snakeBonusHp} with the Snake weapon. Starts every match with two abilities. Uses the sword, staff, or Snake weapon.`;
   }
   if (opt.id === "knight") {
-    return "Balanced fighter. Sword is a fast 8-damage swing. Staff hits for 15, knocks harder, and recovers slower. Comeback cards add the special powers.";
+    return "Balanced fighter. Sword is a fast 8-damage swing with no cooldown. Staff hits for 15, knocks harder, and recovers slower. Comeback cards add the special powers.";
   }
   if (opt.id === "dragon") {
     return "Fire-aligned fighter with the same sword and staff. After a loss, Fire Breath is offered more often, and only Dragon can take it: hold to breathe flame that damages and slows.";
@@ -2378,14 +2375,24 @@ function bindStartingAbilityKey(idx, abilities, online, onDone) {
   if (!online && mode === "multi") stepLabelEl.textContent = playerLabelForSetup(idx);
 }
 
-function enterOnlineFromSetup() {
-  bindStartingAbilityKey(0, startingAbilitiesFor(selectedOnlineLoadout), true, setupSocket);
+function nextStepAfterWeapon(playerIdx) {
+  if (touchState.enabled) return `ability_p${playerIdx + 1}`;
+  if (mode === "online") return "controls_online";
+  return `controls_p${playerIdx + 1}`;
 }
 
-function nextStepAfterAbility(playerIdx) {
-  if (mode === "multi" && playerIdx === 0) return "character_p2";
-  if (mode === "online") return "controls_online";
-  return "controls_p1";
+/** After movement keys, that player picks a power and maps its key before the next player starts. */
+function continueAfterControls(playerIdx) {
+  setArcadeStep(`ability_p${playerIdx + 1}`);
+}
+
+function continueAfterStartingAbility(playerIdx) {
+  const online = mode === "online";
+  bindStartingAbilityKey(playerIdx, startingAbilitiesFor(activeLoadoutForPlayer(playerIdx)), online, () => {
+    if (mode === "multi" && playerIdx === 0) setArcadeStep("character_p2");
+    else if (online) setupSocket();
+    else launchLocalRoundFromSetup();
+  });
 }
 
 function selectedCharacterForRender(idx, p = null) {
@@ -2406,6 +2413,13 @@ function selectedWeaponForPlayer(idx, p = null) {
 
 function bowStatsText(stats) {
   return `${stats.damage}–${AddonCatalog.BOW_MAX_DAMAGE} damage, ${stats.cooldownMs}ms cooldown, hold attack up to 5s to charge, shoots across the map`;
+}
+
+/** A weapon with no cooldown can swing again as soon as the current swing ends. */
+function meleeCooldownMs(weaponStats, cdMult, swingScale = 1) {
+  const scaled = Math.round((weaponStats.cooldownMs || 0) * (cdMult || 1));
+  if (scaled <= 0) return Math.max(1, Math.round((weaponStats.swingDurationMs || SWING_DURATION_MS) * swingScale));
+  return Math.max(MIN_MELEE_COOLDOWN_MS, scaled);
 }
 
 function weaponStatsForId(id) {
@@ -2860,7 +2874,7 @@ function grantLocalStartingAbilities() {
   }
   [first, second].forEach((ids, idx) => {
     const p = localState.players[idx];
-    p.weaponHp = AddonCatalog.weaponBonusHp(selectedLoadouts[idx].weapon);
+    p.weaponHp = AddonCatalog.loadoutBonusHp(selectedLoadouts[idx].character, selectedLoadouts[idx].weapon);
     healPlayerToCap(p);
     if (!ids.length) return;
     for (const id of ids) applyOrUpgradeBuffToPlayer(p, idx, id);
@@ -2884,16 +2898,10 @@ function launchLocalRoundFromSetup() {
     p.orbAmmo = playerAmmoMax(p);
   });
   const botAbility = grantLocalStartingAbilities();
-  const begin = () => {
-    hideArcadeOverlay();
-    startLocalRoundCountdown();
-    if (botAbility) showBanner(`Bot starts with ${BUFF_DEFS[botAbility].name}`, 2500);
-    else showBanner(`${mode === "single" ? "Single Player" : "Local Multiplayer"} started`);
-  };
-  bindStartingAbilityKey(0, startingAbilitiesFor(selectedLoadouts[0]), false, () => {
-    if (mode === "multi") bindStartingAbilityKey(1, startingAbilitiesFor(selectedLoadouts[1]), false, begin);
-    else begin();
-  });
+  hideArcadeOverlay();
+  startLocalRoundCountdown();
+  if (botAbility) showBanner(`Bot starts with ${BUFF_DEFS[botAbility].name}`, 2500);
+  else showBanner(`${mode === "single" ? "Single Player" : "Local Multiplayer"} started`);
 }
 /** Smoothed x for walk animation (online); snaps to `p.x` offline. */
 const playerPrevRenderX = [220, 760];
@@ -3367,7 +3375,7 @@ function setArcadeStep(step) {
       text: "First choose how you want to play. Character and weapon picks come next.",
       actions: [
         { id: "single", label: "1 Player" },
-        { id: "multi", label: "Local" },
+        { id: "multi", label: "Local / Multiplayer" },
         { id: "online", label: "Online" },
       ],
     },
@@ -4583,7 +4591,6 @@ function drawSnakes() {
     }
     if (s.state === "gone" || (localState.crownCeremony && s.state !== "hang")) return;
     const crawl = s.state === "crawl";
-    if (crawl && s.leaveAt - snakes.elapsedMs < 1500 && Math.floor(t * 8) % 2) return;
     const speed = nervous ? 14 : 3;
     const parts = [];
     for (let k = 0; k < 9; k += 1) {
@@ -4596,8 +4603,9 @@ function drawSnakes() {
       ctx.fillStyle = color;
       ctx.fillRect(Math.round(x - w / 2), Math.round(y - h / 2), w, h);
     };
+    const hurt = (s.hurtUntil || 0) > snakes.elapsedMs;
     parts.forEach(([x, y, n]) => block(x, y, n + 4, n + 4, "#10200c"));
-    parts.forEach(([x, y, n], k) => block(x, y, n, n, k % 2 ? "#84cc16" : "#4d9a1c"));
+    parts.forEach(([x, y, n], k) => block(x, y, n, n, hurt ? "#f8fafc" : k % 2 ? "#84cc16" : "#4d9a1c"));
     const [hx, hy] = parts[8];
     const flick = Math.floor(t * 3 + i) % 3 === 0;
     if (crawl) {
@@ -4842,14 +4850,21 @@ function processMeleeSwordHits() {
   const tNow = Date.now();
   for (let ai = 0; ai < 2; ai += 1) {
     const vA = visualState[ai];
-    if (vA.meleeDealt) continue;
     if (tNow >= vA.attackUntil || tNow < vA.attackStartAt) continue;
     const at = localState.players[ai];
     const def = localState.players[1 - ai];
     const swingT = (tNow - vA.attackStartAt) / Math.max(1, vA.swingDurationMs || SWING_DURATION_MS);
     if (swingT < 0.12 || swingT > 0.62) continue;
     const stats = weaponStatsForId(selectedWeaponForPlayer(ai, at));
-    AddonCatalog.killSnakesIn(localState.snakes, AddonCatalog.meleeSnakeArea(at, stats, PLAYER_BODY_W, PLAYER_BODY_H), currentPlatforms(), bodyRect(at));
+    // One swing can keep overlapping a snake, but it only counts as one hit.
+    AddonCatalog.killSnakesIn(
+      localState.snakes,
+      AddonCatalog.meleeSnakeArea(at, stats, PLAYER_BODY_W, PLAYER_BODY_H),
+      currentPlatforms(),
+      bodyRect(at),
+      `melee:${ai}:${vA.meleeSnakeSeq || 0}`
+    );
+    if (vA.meleeDealt) continue;
     if (AddonCatalog.meleeConnects(at, def, stats, PLAYER_BODY_H) && !platformBlocksHit(at, def)) {
       vA.meleeDealt = true;
       applyWeaponHit(ai, stats, tNow, at.facing || 1);
@@ -4958,7 +4973,7 @@ function processFireBreathDamage() {
       at.fireNextDamageAt = now;
     }
     const flame = fireBreathRectForPlayer(at);
-    AddonCatalog.killSnakesIn(localState.snakes, flame, currentPlatforms(), bodyRect(at));
+    AddonCatalog.killSnakesIn(localState.snakes, flame, currentPlatforms(), bodyRect(at), `fire:${ai}:${at.fireSnakeSeq || 0}`);
     const burning = rectsOverlap(flame, bodyRect(def)) && !platformBlocksHit(at, def);
     while (at.fireNextDamageAt <= now) {
       if (burning) {
@@ -5055,17 +5070,18 @@ function doMelee(attackerIdx, heldMs = 0) {
   const t0 = Date.now();
   const weaponStats = weaponStatsForId(selectedWeaponForPlayer(attackerIdx, attacker));
   const cdMult = attacker.meleeCooldownMult != null ? attacker.meleeCooldownMult : 1;
-  const cooldownMs = Math.max(MIN_MELEE_COOLDOWN_MS, Math.round(weaponStats.cooldownMs * cdMult));
+  const isBow = weaponStats.id === "bow";
+  const swingScale = !isBow && attacker.meleeSwingScale != null ? attacker.meleeSwingScale : 1;
+  const cooldownMs = meleeCooldownMs(weaponStats, cdMult, swingScale);
   const v = visualState[attackerIdx];
   if (cooldownMs > 0 && t0 < (v.nextMeleeAt || 0)) return false;
-  const isBow = weaponStats.id === "bow";
   if (isBow && (t0 < roundLockUntil || localState.buffPickActive)) return false;
-  const swingScale = !isBow && attacker.meleeSwingScale != null ? attacker.meleeSwingScale : 1;
   const dur = Math.round(weaponStats.swingDurationMs * swingScale);
   visualState[attackerIdx].attackStartAt = t0;
   visualState[attackerIdx].attackUntil = t0 + dur;
   visualState[attackerIdx].swingDurationMs = dur;
   visualState[attackerIdx].meleeDealt = isBow;
+  visualState[attackerIdx].meleeSnakeSeq = (visualState[attackerIdx].meleeSnakeSeq || 0) + 1;
   if (isBow) fireArrow(attackerIdx, heldMs);
   attacker.knockLeft = (attacker.knockLeft || 0) + AddonCatalog.cobraStrikeDistance(attacker, localState.players[1 - attackerIdx], weaponStats, PLAYER_BODY_H, t0);
   const spit = AddonCatalog.createVenomSpit(attacker, weaponStats, PLAYER_BODY_W, t0);
@@ -5081,10 +5097,11 @@ function triggerSwing(idx) {
   const t0 = Date.now();
   const weaponStats = weaponStatsForId(selectedWeaponForPlayer(idx, p));
   const cdMult = p.meleeCooldownMult != null ? p.meleeCooldownMult : 1;
-  const cooldownMs = Math.max(MIN_MELEE_COOLDOWN_MS, Math.round(weaponStats.cooldownMs * cdMult));
+  const swingScale = p.meleeSwingScale != null ? p.meleeSwingScale : 1;
+  const cooldownMs = meleeCooldownMs(weaponStats, cdMult, swingScale);
   const v = visualState[idx];
   if (cooldownMs > 0 && t0 < (v.nextMeleeAt || 0)) return false;
-  const dur = Math.round(weaponStats.swingDurationMs * (p.meleeSwingScale != null ? p.meleeSwingScale : 1));
+  const dur = Math.round(weaponStats.swingDurationMs * swingScale);
   visualState[idx].attackStartAt = t0;
   visualState[idx].attackUntil = t0 + dur;
   visualState[idx].swingDurationMs = dur;
@@ -5622,6 +5639,7 @@ function startFireBreathLocal(idx) {
   p.fireBreathing = true;
   p.fireStartAt = now;
   p.fireNextDamageAt = now;
+  p.fireSnakeSeq = (p.fireSnakeSeq || 0) + 1;
   p.vx = 0;
 }
 
@@ -6286,7 +6304,6 @@ function finishLocalRound() {
   const loser = winner === 0 ? 1 : 0;
   const winnerHealth = localState.players[winner].health;
   const loserHealth = localState.players[loser].health;
-  const winName = winner === 0 ? "Blue" : "Red";
   const matchOver =
     p1.score >= WINS_TO_END_MATCH || p2.score >= WINS_TO_END_MATCH;
   localState.roundResult = {
@@ -6299,15 +6316,10 @@ function finishLocalRound() {
   };
   if (mode === "single") adaptBotAfterRound(winner === 0, matchOver);
   if (matchOver) {
-    localState.round = 1;
-    p1.score = 0;
-    p2.score = 0;
-    clearCombatBuffsFromPlayers();
-    syncRedThousandHpAfterLocalReset();
-    grantLocalStartingAbilities();
-  } else {
-    localState.round += 1;
+    showMatchOverPrompt();
+    return;
   }
+  localState.round += 1;
   localState.levelIndex = nextLevelIndex(localState.levelIndex);
   healPlayerToCap(p1);
   healPlayerToCap(p2);
@@ -6355,15 +6367,106 @@ function finishLocalRound() {
   localState.projectiles = [];
   localState.snakes = null;
   clearBowCharges();
-  if (!matchOver) {
-    localState.buffPickLoser = loser;
-    localState.buffPickActive = true;
-    showBuffPickOverlay(loser);
-  } else {
-    localState.buffPickActive = false;
-    hideBuffPickOverlay();
-    startLocalRoundCountdown();
-  }
+  localState.buffPickLoser = loser;
+  localState.buffPickActive = true;
+  showBuffPickOverlay(loser);
+}
+
+function showMatchOverPrompt(waiting = false) {
+  cancelAbilityKeyBinds();
+  arcadeStep = "match_over";
+  teardownRemapWizard();
+  clearArcadeExtra();
+  arcadeActionsEl.classList.remove("arcade-actions--char-pick");
+  arcadeCardEl?.classList.remove("arcade-card--wide", "arcade-card--carousel");
+  const winner = localState.roundResult?.winnerIdx;
+  const winName = winner === 1 ? "Red" : "Blue";
+  stepLabelEl.textContent = "Match over";
+  arcadeTitleEl.textContent = `${winName} wins the match`;
+  arcadeTextEl.textContent = waiting
+    ? "Waiting for the other player to play again."
+    : "Would you like to play again or return to the menu?";
+  arcadeActionsEl.innerHTML = "";
+  const again = document.createElement("button");
+  again.type = "button";
+  again.dataset.action = "match_again";
+  again.textContent = "Play again";
+  again.disabled = waiting;
+  const menu = document.createElement("button");
+  menu.type = "button";
+  menu.dataset.action = "match_menu";
+  menu.textContent = "Return to menu";
+  arcadeActionsEl.append(again, menu);
+  overlayEl.classList.remove("hidden");
+}
+
+function startNextLocalMatch() {
+  const [p1, p2] = localState.players;
+  localState.round = 1;
+  p1.score = 0;
+  p2.score = 0;
+  localState.roundResult = null;
+  clearCombatBuffsFromPlayers();
+  syncRedThousandHpAfterLocalReset();
+  grantLocalStartingAbilities();
+  localState.levelIndex = nextLevelIndex(localState.levelIndex);
+  healPlayerToCap(p1);
+  healPlayerToCap(p2);
+  p1.x = 220;
+  p2.x = 760;
+  p1.facing = 1;
+  p2.facing = -1;
+  p1.onGround = p2.onGround = true;
+  p1.jumpsUsed = p2.jumpsUsed = 0;
+  p1.jumpedSinceLanding = p2.jumpedSinceLanding = false;
+  playerPrevRenderX[0] = p1.x;
+  playerPrevRenderX[1] = p2.x;
+  p1.y = FLOOR_Y - PLAYER_BODY_H;
+  p2.y = FLOOR_Y - PLAYER_BODY_H;
+  p1.vx = p2.vx = p1.vy = p2.vy = 0;
+  p1.knockLeft = p2.knockLeft = 0;
+  p1.orbAmmo = playerAmmoMax(p1);
+  p2.orbAmmo = playerAmmoMax(p2);
+  p1.orbReadyAt = p2.orbReadyAt = 0;
+  p1.suplexReadyAt = p2.suplexReadyAt = 0;
+  p1.fireBreathing = false;
+  p2.fireBreathing = false;
+  p1.fireStartAt = 0;
+  p2.fireStartAt = 0;
+  p1.fireNextDamageAt = 0;
+  p2.fireNextDamageAt = 0;
+  p1.fireCooldownUntil = 0;
+  p2.fireCooldownUntil = 0;
+  p1.poisonUntil = 0;
+  p2.poisonUntil = 0;
+  p1.poisonNextTickAt = 0;
+  p2.poisonNextTickAt = 0;
+  p1.poisonTickDamage = 0;
+  p2.poisonTickDamage = 0;
+  p1.burnUntil = 0;
+  p2.burnUntil = 0;
+  p1.burnNextTickAt = 0;
+  p2.burnNextTickAt = 0;
+  if (p1.groundPound) p1.groundPoundUsesLeft = 2 + (p1.groundPoundStack || 0);
+  if (p2.groundPound) p2.groundPoundUsesLeft = 2 + (p2.groundPoundStack || 0);
+  if (p1.teleport) p1.teleportUsesLeft = 1 + (p1.teleportStack || 0);
+  if (p2.teleport) p2.teleportUsesLeft = 1 + (p2.teleportStack || 0);
+  if (p1.trapSeed) p1.trapSeedUsesLeft = 2 + Math.max(0, (p1.trapSeedTier || 1) - 1);
+  if (p2.trapSeed) p2.trapSeedUsesLeft = 2 + Math.max(0, (p2.trapSeedTier || 1) - 1);
+  localState.projectiles = [];
+  localState.snakes = null;
+  clearBowCharges();
+  localState.buffPickActive = false;
+  hideBuffPickOverlay();
+  hideArcadeOverlay();
+  startLocalRoundCountdown();
+}
+
+function returnToMenuFromMatch() {
+  if (mode === "online") leaveOnline();
+  else localReset();
+  mode = "single";
+  setArcadeStep("mode");
 }
 
 function startCrownCeremony(winnerIdx) {
@@ -7048,6 +7151,10 @@ function setupSocket() {
   });
 
   socket.on("match:opponent_left", () => {
+    if (arcadeStep === "match_over") {
+      hideArcadeOverlay();
+      arcadeStep = "in_match";
+    }
     showBanner("Opponent left. Waiting for a new player.", 3000);
     setMatchStatus("Opponent left. Waiting for join by your code.");
   });
@@ -7100,8 +7207,15 @@ function setupSocket() {
       buffPickOptions: Array.isArray(state.buffPickOptions) ? state.buffPickOptions : null,
       roundResult: state.roundResult || null,
       crownCeremony,
+      matchOver: !!state.matchOver,
       levelIndex: Number.isInteger(state.levelIndex) ? state.levelIndex : localState.levelIndex,
     };
+    if (state.matchOver) {
+      if (arcadeStep !== "match_over" || !!state.rematchWaiting) showMatchOverPrompt(!!state.rematchWaiting);
+    } else if (arcadeStep === "match_over") {
+      hideArcadeOverlay();
+      arcadeStep = "in_match";
+    }
     localState.players.forEach((p, i) => {
       ensurePlayerCardLoadout(p);
       if (p?.fireBreathing && !p.fireStartAt) p.fireStartAt = Date.now();
@@ -7277,7 +7391,7 @@ function localReset() {
   };
   syncRedThousandHpAfterLocalReset();
   localState.players.forEach((p, idx) => {
-    p.weaponHp = AddonCatalog.weaponBonusHp(selectedLoadouts[idx].weapon);
+    p.weaponHp = AddonCatalog.loadoutBonusHp(selectedLoadouts[idx].character, selectedLoadouts[idx].weapon);
     healPlayerToCap(p);
   });
 }
@@ -7738,6 +7852,19 @@ function setupUI() {
     e.preventDefault();
     e.stopPropagation();
     if (action === "next") setArcadeStep("mode");
+    if (action === "match_again") {
+      if (mode === "online") {
+        if (socket && roomId) socket.emit("match:again");
+        showMatchOverPrompt(true);
+        return;
+      }
+      startNextLocalMatch();
+      return;
+    }
+    if (action === "match_menu") {
+      returnToMenuFromMatch();
+      return;
+    }
     if (action === "single") {
       leaveOnline();
       mode = "single";
@@ -7776,7 +7903,7 @@ function setupUI() {
       } else {
         if (!weaponsForCharacter(loadout.character).some((opt) => opt.enabled && opt.id === optionId)) return;
         loadout.weapon = optionId;
-        setArcadeStep(`ability_p${playerIdx + 1}`);
+        setArcadeStep(nextStepAfterWeapon(playerIdx));
       }
     }
     if (action === "select_ability") {
@@ -7798,16 +7925,13 @@ function setupUI() {
           return;
         }
       }
-      const next = nextStepAfterAbility(playerIdx);
-      if (!touchState.enabled || next.startsWith("character_")) setArcadeStep(next);
-      else if (mode === "online") enterOnlineFromSetup();
-      else launchLocalRoundFromSetup();
+      continueAfterStartingAbility(playerIdx);
     }
     if (action === "loadout_back") {
       const playerIdx = Number(t?.dataset?.playerIdx ?? "0") || 0;
       const kind = t?.dataset?.kind || "character";
       if (kind === "ability" && activeLoadoutForPlayer(playerIdx).pickingSecond) setArcadeStep(`ability_p${playerIdx + 1}`);
-      else if (kind === "ability") setArcadeStep(`weapon_p${playerIdx + 1}`);
+      else if (kind === "ability") setArcadeStep(touchState.enabled ? `weapon_p${playerIdx + 1}` : mode === "online" ? "controls_online" : `controls_p${playerIdx + 1}`);
       else if (kind === "weapon") setArcadeStep(`character_p${playerIdx + 1}`);
       else if (mode === "multi" && playerIdx === 1) setArcadeStep("ability_p1");
       else setArcadeStep(mode === "single" ? "difficulty" : "mode");
@@ -7821,31 +7945,34 @@ function setupUI() {
       if (target !== "online") keyBindings[target].attack = saved.charge;
       rememberCustomBindings(target);
       saveKeyBindings();
-      if (target === "online") enterOnlineFromSetup();
-      else if (target === "p0" && mode === "multi") setArcadeStep("controls_p2");
-      else launchLocalRoundFromSetup();
+      continueAfterControls(target === "p1" ? 1 : 0);
     }
     if (action === "bind0_keep") {
       resetPlayerBindingsDefault(0);
-      if (mode === "multi") setArcadeStep("controls_p2");
-      else launchLocalRoundFromSetup();
+      continueAfterControls(0);
     }
     if (action === "bind0_map") {
       startRemapWizard(0);
     }
+    if (action === "bind0_back") {
+      setArcadeStep("weapon_p1");
+    }
     if (action === "bind1_keep") {
       resetPlayerBindingsDefault(1);
-      launchLocalRoundFromSetup();
+      continueAfterControls(1);
     }
     if (action === "bind1_map") {
       startRemapWizard(1);
     }
     if (action === "bind1_back") {
-      setArcadeStep("controls_p1");
+      setArcadeStep("weapon_p2");
     }
     if (action === "online_bind_keep") {
       resetOnlineBindingsDefault();
-      enterOnlineFromSetup();
+      continueAfterControls(0);
+    }
+    if (action === "online_bind_back") {
+      setArcadeStep("weapon_p1");
     }
     if (action === "online_bind_map") {
       startRemapWizardOnline();

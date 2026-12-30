@@ -161,8 +161,8 @@
     size: 1.4, damage: 15, knockback: 60, cooldownMs: 600, swingDurationMs: 240, rangeScale: 1.3,
   };
 
-  /** Reward for reaching level 35. */
-  const SNAKE_FIGHTER = { id: "cobra:emerald", name: "Snake", body: "cobra", color: "emerald", unlockLevel: 35 };
+  /** Reward for reaching level 35. The Cobra starts with extra health, and more with the Snake weapon. */
+  const SNAKE_FIGHTER = { id: "cobra:emerald", name: "Snake", body: "cobra", color: "emerald", unlockLevel: 35, bonusHp: 38, snakeBonusHp: 60 };
 
   function startingAbilitySlots(characterId) {
     return characterId === SNAKE_FIGHTER.id ? 2 : 1;
@@ -189,6 +189,14 @@
 
   function weaponBonusHp(weaponId) {
     return weaponId === SNAKE_WEAPON.id ? SNAKE_WEAPON.bonusHp : 0;
+  }
+
+  /** Cobra health is +38, or +60 while holding the Snake. Other fighters get the Snake weapon's +30. */
+  function loadoutBonusHp(characterId, weaponId) {
+    if (characterId === SNAKE_FIGHTER.id) {
+      return weaponId === SNAKE_WEAPON.id ? SNAKE_FIGHTER.snakeBonusHp : SNAKE_FIGHTER.bonusHp;
+    }
+    return weaponBonusHp(weaponId);
   }
 
   /** Base damage of a weapon. The Snake hits harder than whatever the opponent carries. */
@@ -648,15 +656,29 @@
   const SNAKE_DELAY_MS = 30 * 1000;
   const SNAKE_BRANCH_Y = 112;
   const SNAKE_DROP_GAP_MS = 700;
-  const SNAKE_GROUND_MS = 8000;
-  const SNAKE_DAMAGE_FRACTION = 0.75;
+  const SNAKE_COUNT = 10;
+  /** Two hits kill a snake. A short hurt window keeps one swing from counting twice. */
+  const SNAKE_HP = 2;
+  const SNAKE_HURT_MS = 180;
+  /** Twenty bites take a full health bar. A snake stays after it bites, so it waits before biting again. */
+  const SNAKE_DAMAGE_FRACTION = 0.05;
+  const SNAKE_BITE_MS = 1000;
 
   function createSnakes() {
+    const left = 80;
+    const right = 960;
     return {
       elapsedMs: 0,
-      list: [130, 325, 520, 715, 910].map((x, i) => ({
-        x, y: SNAKE_BRANCH_Y + 56, vy: 0, dir: i % 2 ? -1 : 1, state: "hang",
-        dropAt: SNAKE_DELAY_MS + [2, 0, 4, 1, 3][i] * SNAKE_DROP_GAP_MS, leaveAt: 0,
+      list: Array.from({ length: SNAKE_COUNT }, (_, i) => ({
+        x: Math.round(left + ((right - left) * i) / (SNAKE_COUNT - 1)),
+        y: SNAKE_BRANCH_Y + 56,
+        vy: 0,
+        dir: i % 2 ? -1 : 1,
+        state: "hang",
+        hp: SNAKE_HP,
+        hurtUntil: 0,
+        biteUntil: 0,
+        dropAt: SNAKE_DELAY_MS + ((i * 3) % SNAKE_COUNT) * SNAKE_DROP_GAP_MS,
       })),
     };
   }
@@ -684,14 +706,8 @@
           s.y = ground;
           s.vy = 0;
           s.state = "crawl";
-          // Falling off a platform doesn't restart the time a snake stays around.
-          if (!s.leaveAt) s.leaveAt = snakes.elapsedMs + SNAKE_GROUND_MS;
         }
       } else {
-        if (snakes.elapsedMs >= s.leaveAt) {
-          s.state = "gone";
-          continue;
-        }
         s.x += s.dir * 1.6;
         if (s.x < 30 || s.x > viewW - 30) {
           s.x = Math.max(30, Math.min(viewW - 30, s.x));
@@ -703,10 +719,15 @@
       if (players.some((p) => p.health <= 0)) continue;
       const r = snakeRect(s);
       // Sprites are drawn taller than the hitbox, so falling snakes bite at the head.
-      const victim = players.find((p) => rectsOverlap(r, { x: p.x, y: p.y - 30, w: bodyW, h: bodyH + 30 }));
-      if (victim) {
-        victim.health = Math.max(0, victim.health - Math.round(maxHp(victim) * SNAKE_DAMAGE_FRACTION));
-        s.state = "gone";
+      // Dropped snakes stay until they are killed or the round ends. Both fighters take the bite if they overlap.
+      if ((s.biteUntil || 0) <= snakes.elapsedMs) {
+        let bit = false;
+        for (const victim of players) {
+          if (!rectsOverlap(r, { x: victim.x, y: victim.y - 30, w: bodyW, h: bodyH + 30 })) continue;
+          victim.health = Math.max(0, victim.health - Math.round(maxHp(victim) * SNAKE_DAMAGE_FRACTION));
+          bit = true;
+        }
+        if (bit) s.biteUntil = snakes.elapsedMs + SNAKE_BITE_MS;
       }
     }
   }
@@ -728,11 +749,32 @@
     s.state = "gone";
   }
 
-  /** Kills every snake inside `area`. `from` is the attacker's body, so platforms can block the hit. */
-  function killSnakesIn(snakes, area, platforms = [], from = null) {
+  /** Hanging snakes cannot be hit. A dropped snake dies on the second hit. */
+  function snakeCanBeHit(s) {
+    return s.state === "fall" || s.state === "crawl";
+  }
+
+  /** Returns true when the hit actually takes health. `hitMark` keeps one swing or breath from counting twice. */
+  function hurtSnake(snakes, s, hitMark = null) {
+    if (!snakeCanBeHit(s)) return false;
+    if (hitMark && s.hitMarks && s.hitMarks[hitMark]) return false;
+    if ((s.hurtUntil || 0) > snakes.elapsedMs) return false;
+    s.hp = (s.hp == null ? SNAKE_HP : s.hp) - 1;
+    s.hurtUntil = snakes.elapsedMs + SNAKE_HURT_MS;
+    if (hitMark) {
+      s.hitMarks = s.hitMarks || {};
+      s.hitMarks[hitMark] = true;
+    }
+    if (s.hp > 0) return true;
+    killSnake(snakes, s);
+    return true;
+  }
+
+  /** Hits every dropped snake inside `area`. `from` is the attacker's body, so platforms can block the hit. */
+  function killSnakesIn(snakes, area, platforms = [], from = null, hitMark = null) {
     for (const s of liveSnakes(snakes)) {
       const r = snakeHitRect(s);
-      if (rectsOverlap(area, r) && !(from && platformBetween(platforms, from, r))) killSnake(snakes, s);
+      if (rectsOverlap(area, r) && !(from && platformBetween(platforms, from, r))) hurtSnake(snakes, s, hitMark);
     }
   }
 
@@ -743,27 +785,28 @@
     return { x: (attacker.facing || 1) >= 0 ? cx - 10 : cx - reach, y: attacker.y - 70, w: reach + 10, h: bodyH + 80 };
   }
 
-  /** Kills the first snake a shot touches, unless the target is in front of it. Returns true on a kill. */
+  /** Hits the first dropped snake a shot touches, unless the target is in front of it. Returns true when the shot hits a snake. */
   function shootSnake(snakes, shot, target) {
     const depth = (r) => (shot.vx >= 0 ? r.x - shot.x : shot.x + shot.w - (r.x + r.w));
     let best = rectsOverlap(shot, target) ? depth(target) : Infinity;
     let victim = null;
     for (const s of liveSnakes(snakes)) {
+      if (!snakeCanBeHit(s)) continue;
       const r = snakeHitRect(s);
       if (rectsOverlap(shot, r) && depth(r) < best) {
         best = depth(r);
         victim = s;
       }
     }
-    if (victim) killSnake(snakes, victim);
-    return !!victim;
+    // A shot that arrives during the hurt window flies on, so it is not spent without damaging the snake.
+    return !!(victim && hurtSnake(snakes, victim));
   }
 
-  /** Ground Pound kills every snake crawling on the same level. */
+  /** Ground Pound hits every snake crawling on the same level. */
   function poundSnakes(snakes, layerY) {
     if (layerY == null) return;
     for (const s of liveSnakes(snakes)) {
-      if (s.state === "crawl" && Math.abs(s.y - layerY) <= 2) killSnake(snakes, s);
+      if (s.state === "crawl" && Math.abs(s.y - layerY) <= 2) hurtSnake(snakes, s);
     }
   }
 
@@ -849,6 +892,7 @@
     startingAbilitySlots,
     weaponDamage,
     weaponBonusHp,
+    loadoutBonusHp,
     characterAllowed,
     weaponAllowed,
   };
