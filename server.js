@@ -14,6 +14,45 @@ const {
   sanitizeSelection,
   defaultSelection,
   weaponStatsForAddon,
+  createVolley,
+  stepArrow,
+  BOW_BUFFS,
+  SNAKE_BUFFS,
+  weaponBuffAllowed,
+  isCoiled,
+  createVenomSpit,
+  cobraStrikeDistance,
+  applySnakeHit,
+  platformBetween,
+  canSuplex,
+  meleeConnects,
+  clampToCeiling,
+  gravityMult,
+  heavyLandingHits,
+  applyPoison,
+  groundBelow,
+  TRAP_ARM_MS,
+  takeDueTicks,
+  fireBoltX,
+  placeBehind,
+  stackCooldownMult,
+  isStunned,
+  addBuffStack,
+  clearBuffStacks,
+  infiniteAmmoBonus,
+  createSuplex,
+  stepSuplex,
+  replaceUnavailableBuffs,
+  SNAKE_LEVEL_INDEX,
+  createSnakes,
+  stepSnakes,
+  killSnakesIn,
+  meleeSnakeArea,
+  shootSnake,
+  poundSnakes,
+  weaponDamage,
+  weaponBonusHp,
+  startingAbilitySlots,
   characterAllowed,
   weaponAllowed,
 } = require("./addonCatalog");
@@ -26,27 +65,27 @@ const io = new Server(server, {
 
 const PORT = process.env.PORT || 3000;
 const CHARGE_THRESHOLD_MS = 0;
-/** Quick tap under this = melee (single attack key online); longer = charge shot */
-const MELEE_QUICK_TAP_MS = 150;
-const ROUND_INTERMISSION_MS = 4000;
-const BUFF_PICK_GATE_MS = 8000;
+const ROUND_INTERMISSION_MS = 3000;
+/** Pause after a knockout so players see the winner get the crown. */
+const CROWN_CEREMONY_MS = 2500;
+/** Longest the match waits for a player to choose a key for a new ability. */
+const BIND_WAIT_MAX_MS = 30000;
 const MAX_CHARGE_MS = 12000;
 const CHARGE_SCALE_MS = 3200;
-const MELEE_RANGE = 48;
 const MELEE_KNOCKBACK_PX = 50;
-const STAFF_DAMAGE = 20;
+const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_PX = 70;
-const STAFF_COOLDOWN_MS = 500;
-const STAFF_SWING_DURATION_MS = 220;
-const SWORD_COOLDOWN_MS = 0;
-const STACK_COOLDOWN_REDUCTION_MULT = 0.9;
-const MIN_MELEE_COOLDOWN_MS = 150;
+const STAFF_COOLDOWN_MS = 800;
+const SWORD_COOLDOWN_MS = 450;
+const MIN_MELEE_COOLDOWN_MS = 300;
 const WINS_TO_END_MATCH = 10;
-const ORB_DAMAGE_MIN = 6;
-const ORB_DAMAGE_RANGE = 26;
-const ORB_AMMO_PER_ROUND = 1;
-const AMMO_RELOAD_IDLE_MS = 5000;
-const AMMO_RELOAD_AMOUNT = 1;
+const ORB_DAMAGE_MIN = 10;
+const ORB_DAMAGE_RANGE = 15;
+const ORB_AMMO_PER_ROUND = 5;
+/** Wait after firing an orb before the next one can be charged. */
+const ORB_COOLDOWN_MS = 0;
+/** All orbs refill this long after the last shot. */
+const AMMO_RELOAD_IDLE_MS = 10000;
 const FREEZE_HIT_ROOT_MS = 1600;
 const FREEZE_TRAIL_ORB_OFFSET = 26;
 const CHEAT_BLUE_MELEE_BURST_DAMAGE = 1000;
@@ -62,8 +101,6 @@ function clampPlayerX(x) {
 const PLAYER_BODY_H = 34;
 const PLAYER_TOP_Y = FLOOR_Y - PLAYER_BODY_H;
 const GRAVITY = 0.7;
-const CHARGE_AIR_GRAVITY_MULT = 0.26;
-const CHARGE_JUMP_HEIGHT_MULT = 0.72;
 const JUMP_VELOCITY = -12.5;
 const POWER_BUFF_DAMAGE_MULT = 1.35;
 const TANK_BUFF_HP_PER_PICK = 75;
@@ -77,7 +114,7 @@ const BUFF_POOL = [
   "meleeLong",
   "fireBreath",
   "freeze",
-  "groundPound",
+  "suplex",
   "poisonSword",
   "teleport",
   "vampSlash",
@@ -86,6 +123,8 @@ const BUFF_POOL = [
   "ricochetOrb",
   "trapSeed",
   "echoSlash",
+  ...BOW_BUFFS,
+  ...SNAKE_BUFFS,
 ];
 /** Fire Breath is much more likely when the loser is Dragon (matches client bias). */
 const BUFF_DRAGON_FIRE_BREATH_PICK_WEIGHT = 8;
@@ -128,8 +167,6 @@ const HEAVY_LANDING_RANGE = 96;
 const HEAVY_LANDING_DAMAGE = 8;
 const HEAVY_LANDING_STACK_BONUS = 4;
 const HEAVY_LANDING_UPWARD_VY = -8;
-const HEAVY_LANDING_GRAVITY_MULT = 1.45;
-const HEAVY_LANDING_STACK_GRAVITY_BONUS = 0.12;
 const SECOND_WIND_HP_THRESHOLD = 0.35;
 const SECOND_WIND_SPEED_BONUS = 0.25;
 const SECOND_WIND_DAMAGE_BONUS = 0.2;
@@ -200,6 +237,67 @@ const LEVEL_PLATFORMS = [
     { x: 700, y: 505, w: 170, h: 14 },
     { x: 560, y: 335, w: 155, h: 14 },
   ],
+  [
+    { x: 140, y: 500, w: 175, h: 14 },
+    { x: 400, y: 395, w: 200, h: 14 },
+    { x: 700, y: 505, w: 170, h: 14 },
+    { x: 560, y: 335, w: 155, h: 14 },
+  ],
+  [
+    { x: 140, y: 500, w: 175, h: 14 },
+    { x: 400, y: 395, w: 200, h: 14 },
+    { x: 700, y: 505, w: 170, h: 14 },
+    { x: 560, y: 335, w: 155, h: 14 },
+  ],
+  [
+    { x: 140, y: 500, w: 175, h: 14 },
+    { x: 400, y: 395, w: 200, h: 14 },
+    { x: 700, y: 505, w: 170, h: 14 },
+    { x: 560, y: 335, w: 155, h: 14 },
+  ],
+  [
+    { x: 140, y: 500, w: 175, h: 14 },
+    { x: 400, y: 395, w: 200, h: 14 },
+    { x: 700, y: 505, w: 170, h: 14 },
+    { x: 560, y: 335, w: 155, h: 14 },
+  ],
+  [
+    { x: 70, y: 355, w: 155, h: 14 },
+    { x: 815, y: 355, w: 155, h: 14 },
+    { x: 290, y: 475, w: 165, h: 14 },
+    { x: 585, y: 475, w: 165, h: 14 },
+  ],
+  [
+    { x: 50, y: 455, w: 230, h: 14 },
+    { x: 760, y: 455, w: 230, h: 14 },
+    { x: 390, y: 335, w: 250, h: 14 },
+    { x: 420, y: 505, w: 190, h: 14 },
+  ],
+  [
+    { x: 80, y: 490, w: 155, h: 14 },
+    { x: 270, y: 430, w: 155, h: 14 },
+    { x: 460, y: 370, w: 155, h: 14 },
+    { x: 690, y: 310, w: 190, h: 14 },
+  ],
+  [
+    { x: 60, y: 500, w: 145, h: 14 },
+    { x: 245, y: 455, w: 145, h: 14 },
+    { x: 445, y: 500, w: 145, h: 14 },
+    { x: 645, y: 455, w: 145, h: 14 },
+    { x: 840, y: 500, w: 135, h: 14 },
+  ],
+  [
+    { x: 110, y: 500, w: 175, h: 14 },
+    { x: 755, y: 500, w: 175, h: 14 },
+    { x: 425, y: 420, w: 190, h: 14 },
+    { x: 450, y: 300, w: 140, h: 14 },
+  ],
+  [
+    { x: 90, y: 380, w: 165, h: 14 },
+    { x: 330, y: 470, w: 155, h: 14 },
+    { x: 555, y: 400, w: 175, h: 14 },
+    { x: 800, y: 500, w: 155, h: 14 },
+  ],
 ];
 
 function weaponStatsForId(id) {
@@ -208,7 +306,7 @@ function weaponStatsForId(id) {
   if (id === "staff") {
     return { id: "staff", damage: STAFF_DAMAGE, knockback: STAFF_KNOCKBACK_PX, cooldownMs: STAFF_COOLDOWN_MS, rangeScale: 1 };
   }
-  return { id: "sword", damage: 7, knockback: MELEE_KNOCKBACK_PX, cooldownMs: SWORD_COOLDOWN_MS, rangeScale: 1 };
+  return { id: "sword", damage: 8, knockback: MELEE_KNOCKBACK_PX, cooldownMs: SWORD_COOLDOWN_MS, rangeScale: 1 };
 }
 
 function normalizeLevelIndex(idx) {
@@ -235,9 +333,21 @@ function platformsForRound(basePlatforms, round) {
   for (let i = 0; i < count; i += 1) {
     const size = basePlatforms[i];
     const slot = basePlatforms[(i + shift) % count];
-    out.push({ x: slot.x, y: slot.y, w: size.w, h: size.h });
+    out.push({ x: Math.min(slot.x, VIEW_W - size.w), y: slot.y, w: size.w, h: size.h });
   }
   return out;
+}
+
+function roomPlatforms(room) {
+  return platformsForRound(currentPlatformsForLevelIndex(room.levelIndex), room.round);
+}
+
+function bodyRect(p) {
+  return { x: p.x, y: p.y, w: PLAYER_BODY_W, h: PLAYER_BODY_H };
+}
+
+function platformBlocksHit(room, a, b, platforms = roomPlatforms(room)) {
+  return platformBetween(platforms, bodyRect(a), bodyRect(b));
 }
 
 function rectsOverlap(a, b) {
@@ -264,12 +374,7 @@ function playerInEnemyFire(room, idx) {
   const p = room.players[idx];
   const enemy = room.players[idx === 0 ? 1 : 0];
   if (!p || !enemy?.fireBreathing) return false;
-  return rectsOverlap(fireBreathRectForPlayer(enemy), {
-    x: p.x,
-    y: p.y,
-    w: PLAYER_BODY_W,
-    h: PLAYER_BODY_H,
-  });
+  return rectsOverlap(fireBreathRectForPlayer(enemy), bodyRect(p)) && !platformBlocksHit(room, enemy, p);
 }
 
 function spawnFireBreathBurstForPlayer(room, idx) {
@@ -277,7 +382,7 @@ function spawnFireBreathBurstForPlayer(room, idx) {
   if (!player?.fireBreath || !playerIsDragon(player)) return;
   const fac = player.facing >= 0 ? 1 : -1;
   const y = player.y + Math.floor(PLAYER_BODY_H * 0.42) - FIRE_BURST_H / 2;
-  const x = fac > 0 ? player.x + PLAYER_BODY_W : player.x - FIRE_BURST_W;
+  const x = fireBoltX(player.x, fac, PLAYER_BODY_W, FIRE_BURST_W);
   room.projectiles.push({
     spawnedAt: Date.now(),
     x,
@@ -304,7 +409,7 @@ function chargedShotFromHeldMs(heldMs) {
 }
 
 function playerMaxHp(p) {
-  return p.maxHealth != null && p.maxHealth > 0 ? p.maxHealth : 100;
+  return (p.maxHealth != null && p.maxHealth > 0 ? p.maxHealth : 100) + weaponBonusHp(p.weapon);
 }
 
 function playerAmmoMax(p) {
@@ -325,6 +430,7 @@ function ensurePlayerCardLoadout(player) {
 }
 
 function removeBuffEffectsFromPlayer(player, buffId) {
+  clearBuffStacks(player, buffId);
   if (buffId === "triple") {
     delete player.burstCount;
   } else if (buffId === "tank") {
@@ -336,7 +442,11 @@ function removeBuffEffectsFromPlayer(player, buffId) {
     delete player.infiniteJumps;
     delete player.skyJumpStacks;
   } else if (buffId === "infiniteAmmo") {
+    delete player.infiniteAmmo;
     delete player.maxAmmo;
+  } else if (buffId === "suplex") {
+    delete player.suplex;
+    delete player.suplexReadyAt;
   } else if (buffId === "instantMaxCharge") {
     delete player.instantMaxCharge;
     delete player.instantChargeBonusDmg;
@@ -428,7 +538,7 @@ function removeBuffEffectsFromPlayer(player, buffId) {
     delete player.lastStandTier;
     delete player.lastStandUsedRound;
   }
-  delete player.meleeCooldownMult;
+  player.meleeCooldownMult = stackCooldownMult(player);
 }
 
 function pickRandomBuffTripletServer(lastKey, loserPlayer) {
@@ -467,20 +577,12 @@ function playerIsDragon(player) {
 }
 
 function sanitizeBuffTripletForPlayerServer(triplet, player) {
-  if (!Array.isArray(triplet) || playerIsDragon(player)) return triplet;
-  const out = [...triplet];
-  const fallbackPool = BUFF_POOL.filter((id) => id !== "fireBreath");
-  for (let i = 0; i < out.length; i += 1) {
-    if (out[i] !== "fireBreath") continue;
-    const used = new Set(out);
-    used.delete("fireBreath");
-    const choices = fallbackPool.filter((id) => !used.has(id));
-    out[i] = choices.length ? choices[Math.floor(Math.random() * choices.length)] : "tank";
-  }
-  return out;
+  if (!Array.isArray(triplet)) return triplet;
+  return replaceUnavailableBuffs(triplet, BUFF_POOL, player, playerIsDragon(player), player?.weapon, (id) => buffPickWeight(id, { dragonLoser: playerIsDragon(player) }));
 }
 
 function applyBuffToPlayerOnline(player, buffId, replaceBuffId = null) {
+  if (!weaponBuffAllowed(buffId, player.weapon)) return { ok: false, reason: "wrong_weapon" };
   const loadout = ensurePlayerCardLoadout(player);
   const hadBuff = loadout.includes(buffId);
   if (!hadBuff && loadout.length >= CARD_LOADOUT_MAX) {
@@ -513,8 +615,11 @@ function applyBuffToPlayerOnline(player, buffId, replaceBuffId = null) {
       player.infiniteJumps = true;
     }
   } else if (buffId === "infiniteAmmo") {
-    player.maxAmmo = Math.max(1, (player.maxAmmo || ORB_AMMO_PER_ROUND) + 1);
-    player.orbAmmo = Math.min(playerAmmoMax(player), (player.orbAmmo != null ? player.orbAmmo : 0) + 1);
+    player.infiniteAmmo = true;
+    player.orbAmmo = playerAmmoMax(player);
+  } else if (buffId === "suplex") {
+    player.suplex = true;
+    player.suplexReadyAt = 0;
   } else if (buffId === "instantMaxCharge") {
     if (player.instantMaxCharge) {
       player.instantChargeBonusDmg = (player.instantChargeBonusDmg || 0) + 4;
@@ -522,7 +627,9 @@ function applyBuffToPlayerOnline(player, buffId, replaceBuffId = null) {
       player.instantMaxCharge = true;
     }
   } else if (buffId === "meleeLong") {
-    player.meleeRangeScale = (player.meleeRangeScale != null ? player.meleeRangeScale : 1) * 2;
+    // 2x reach on the first pick, then +1x per stack without slowing the swing further.
+    player.meleeRangeScale = (player.meleeRangeScale != null ? player.meleeRangeScale : 1) + 1;
+    player.meleeSwingScale = 2;
   } else if (buffId === "freeze") {
     if (player.freezeShot) {
       player.freezeRootBonusMs = (player.freezeRootBonusMs || 0) + 600;
@@ -639,13 +746,14 @@ function applyBuffToPlayerOnline(player, buffId, replaceBuffId = null) {
   } else if (buffId === "lastStand") {
     player.lastStandTier = (player.lastStandTier || 0) + 1;
     player.lastStandUsedRound = false;
+  } else if (BOW_BUFFS.includes(buffId) || SNAKE_BUFFS.includes(buffId)) {
+    // Tracked only through buffStacks.
   } else {
     return { ok: false, reason: "invalid" };
   }
-  if (hadBuff) {
-    const cur = player.meleeCooldownMult != null ? player.meleeCooldownMult : 1;
-    player.meleeCooldownMult = Math.max(0.2, cur * STACK_COOLDOWN_REDUCTION_MULT);
-  } else {
+  addBuffStack(player, buffId);
+  player.meleeCooldownMult = stackCooldownMult(player);
+  if (!hadBuff) {
     ensurePlayerCardLoadout(player).push(buffId);
   }
   player.health = playerMaxHp(player);
@@ -664,6 +772,11 @@ if (!DB_URL) {
 }
 
 const pool = new Pool({ connectionString: DB_URL });
+// Without a listener, a dropped idle connection would crash the server. The pool reconnects on its own.
+pool.on("error", (err) => {
+  // eslint-disable-next-line no-console
+  console.error("Database connection error", err);
+});
 const sesRegion = process.env.AWS_SES_REGION || process.env.AWS_REGION;
 const sesFromEmail = process.env.AWS_SES_FROM_EMAIL || "neel@calendarsociety.com";
 const sesClient = sesRegion ? new SESClient({ region: sesRegion }) : null;
@@ -706,6 +819,57 @@ function findHostRoomId(userId) {
   return null;
 }
 
+/** Gives a fighter the abilities they picked before the match: two for the Snake, one for everyone else. */
+function grantStartingAbility(player, picked) {
+  player.startingAbilityChosen = true;
+  player.startingAbilities = [];
+  const ids = [...new Set(Array.isArray(picked) ? picked : [picked])].slice(0, startingAbilitySlots(player.character));
+  for (const buffId of ids) {
+    if (BUFF_POOL.includes(buffId) && applyBuffToPlayerOnline(player, buffId).ok) player.startingAbilities.push(buffId);
+  }
+}
+
+/** Resets scores, buffs, and positions for a fresh match, keeping who is playing. */
+function resetOnlineMatch(room) {
+  const fresh = createPlayers(null, null);
+  const previous = room.players;
+  room.players = room.players.map((p, i) => ({
+    ...fresh[i],
+    id: p.id,
+    socketId: p.socketId,
+    character: p.character,
+    weapon: p.weapon,
+    controls: p.controls,
+  }));
+  room.players.forEach((p, i) => {
+    const old = previous[i];
+    if (old.startingAbilityChosen) grantStartingAbility(p, old.startingAbilities);
+    p.health = playerMaxHp(p);
+  });
+  Object.assign(room, {
+    round: 1,
+    projectiles: [],
+    snakes: null,
+    buffPickActive: false,
+    buffPickOptions: null,
+    buffPickInputUnlocked: false,
+    buffLastOfferedKey: null,
+    bindWaitIdx: -1,
+    crownCeremony: null,
+    suplex: null,
+  });
+}
+
+function releaseGuest(room) {
+  const [host] = room.players;
+  resetOnlineMatch(room);
+  room.players[1] = createPlayers(null, null)[1];
+  room.roundResult = null;
+  room.intermissionStartedAt = 0;
+  room.lockUntil = 0;
+  io.to(host.socketId).emit("match:opponent_left");
+}
+
 function detachUserFromRooms(userId, exceptRoomId, options = {}) {
   const silent = !!options.silent;
   for (const [rid, room] of [...rooms.entries()]) {
@@ -713,27 +877,25 @@ function detachUserFromRooms(userId, exceptRoomId, options = {}) {
     if (room.players[0].id === userId) {
       if (!silent) {
         io.to(rid).emit("match:end", { reason: "Host left the match" });
+      } else if (room.players[1].socketId) {
+        // Only tell the guest: the host is moving on to another match.
+        io.to(room.players[1].socketId).emit("match:end", { reason: "Host left the match" });
       }
       rooms.delete(rid);
     } else if (room.players[1].id === userId) {
-      room.players[1].id = null;
-      room.players[1].socketId = null;
+      releaseGuest(room);
     }
   }
 }
 
 function clearGuestSlotEverywhere(userId) {
   for (const room of rooms.values()) {
-    if (room.players[1].id === userId) {
-      room.players[1].id = null;
-      room.players[1].socketId = null;
-    }
+    if (room.players[1].id === userId) releaseGuest(room);
   }
 }
 
-function createHostRoom(hostUserId, hostSocketId) {
-  const roomId = uuidv4();
-  const players = [
+function createPlayers(hostUserId, hostSocketId) {
+  return [
     {
       id: hostUserId,
       socketId: hostSocketId,
@@ -785,6 +947,11 @@ function createHostRoom(hostUserId, hostSocketId) {
       cardLoadout: [],
     },
   ];
+}
+
+function createHostRoom(hostUserId, hostSocketId) {
+  const roomId = uuidv4();
+  const players = createPlayers(hostUserId, hostSocketId);
   rooms.set(roomId, {
     id: roomId,
     round: 1,
@@ -797,11 +964,11 @@ function createHostRoom(hostUserId, hostSocketId) {
     buffPickLoser: 0,
     buffPickOptions: null,
     buffPickInputUnlocked: false,
-    buffUnlockAt: 0,
-    buffPickDeadline: 0,
     buffLastOfferedKey: null,
     blueMeleeBurstHits: 0,
     roundResult: null,
+    crownCeremony: null,
+    bindWaitIdx: -1,
   });
   io.to(hostSocketId).emit("match:start", { roomId, playerIndex: 0 });
   return roomId;
@@ -822,8 +989,11 @@ function attachGuestToRoom(roomId, guestUserId, guestSocketId) {
   if (p1.socketId != null) {
     return { ok: false, reason: "Opponent is already connected" };
   }
-  p1.id = guestUserId;
-  p1.socketId = guestSocketId;
+  // Anything the host did against the empty slot while waiting doesn't count.
+  resetOnlineMatch(room);
+  room.roundResult = null;
+  room.players[1].id = guestUserId;
+  room.players[1].socketId = guestSocketId;
   const now = Date.now();
   room.intermissionStartedAt = now;
   room.lockUntil = now + 3000;
@@ -854,14 +1024,15 @@ app.get("/api/addon-config", (_req, res) => {
 
 app.put("/api/addon-config", async (req, res) => {
   try {
-    addonSelection = sanitizeSelection(req.body);
+    const next = sanitizeSelection(req.body);
     const updated = await pool.query(
       `INSERT INTO addon_config (id, payload, updated_at)
        VALUES ('live', $1::jsonb, NOW())
        ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
        RETURNING updated_at`,
-      [JSON.stringify(addonSelection)]
+      [JSON.stringify(next)]
     );
+    addonSelection = next;
     addonUpdatedAt = updated.rows[0].updated_at;
     res.set("Cache-Control", "no-store");
     res.json(addonPayload());
@@ -872,7 +1043,18 @@ app.put("/api/addon-config", async (req, res) => {
   }
 });
 
-app.use(express.static(path.join(__dirname)));
+// Only the game's public files are served; server code and config stay private.
+const PUBLIC_FILES = new Set([
+  "index.html", "styles.css", "game.js", "addonCatalog.js", "fighters.js", "safariFullscreen.js",
+  "config.html", "config.css", "config.js", "manifest.webmanifest",
+  "favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
+]);
+app.get("/", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
+app.use("/assets", express.static(path.join(__dirname, "assets")));
+app.get("/:file", (req, res, next) => {
+  if (!PUBLIC_FILES.has(req.params.file)) return next();
+  res.sendFile(path.join(__dirname, req.params.file));
+});
 
 function makeName() {
   const left = ["Swift", "Nova", "Brave", "Pixel", "Echo", "Turbo", "Lunar"];
@@ -1111,16 +1293,16 @@ function settleOnlineBuffPick(room, buffId, replaceBuffId) {
   const needKeyBindPause =
     (buffId === "fireBreath" && !pl.fireBreath) ||
     (buffId === "groundPound" && !pl.groundPound) ||
-    (buffId === "teleport" && !pl.teleport);
+    (buffId === "teleport" && !pl.teleport) ||
+    (buffId === "suplex" && !pl.suplex);
   const applied = applyBuffToPlayerOnline(pl, buffId, replaceBuffId || null);
   if (!applied.ok) return false;
   room.buffPickActive = false;
   room.buffPickInputUnlocked = false;
-  room.buffUnlockAt = 0;
-  room.buffPickDeadline = 0;
-  if (needKeyBindPause && (buffId === "fireBreath" || buffId === "groundPound" || buffId === "teleport")) {
+  if (needKeyBindPause && pl.socketId) {
+    room.bindWaitIdx = loser;
     room.intermissionStartedAt = 0;
-    room.lockUntil = Date.now() + 10 * 60 * 1000;
+    room.lockUntil = Date.now() + BIND_WAIT_MAX_MS;
   } else {
     room.intermissionStartedAt = Date.now();
     room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
@@ -1128,12 +1310,202 @@ function settleOnlineBuffPick(room, buffId, replaceBuffId) {
   return true;
 }
 
+/** Applies a weapon hit (melee swing or arrow) along with the attacker's weapon buffs. */
+function landingArea(p) {
+  const cx = p.x + PLAYER_BODY_W / 2;
+  return { x: cx - HEAVY_LANDING_RANGE, y: p.y - 40, w: HEAVY_LANDING_RANGE * 2, h: PLAYER_BODY_H + 80 };
+}
+
+function applyWeaponHit(room, idx, weaponStats, now, dir) {
+  const player = room.players[idx];
+  const enemy = room.players[idx === 0 ? 1 : 0];
+  weaponStats = { ...weaponStats, damage: weaponDamage(weaponStats, weaponStatsForId(enemy.weapon)) };
+  let meleeDamage = Math.round(weaponStats.damage * (player.damageMult || 1));
+  meleeDamage = Math.round(meleeDamage * secondWindDamageMultiplier(player));
+  if (idx === 0 && (room.blueMeleeBurstHits || 0) > 0) {
+    meleeDamage = CHEAT_BLUE_MELEE_BURST_DAMAGE;
+    room.blueMeleeBurstHits -= 1;
+  }
+  if (player.echoSlash) {
+    const echoTier = player.echoSlashTier || 1;
+    const echoFrac = ECHO_SLASH_BONUS_FRAC + Math.max(0, echoTier - 1) * ECHO_SLASH_STACK_BONUS_FRAC;
+    meleeDamage += Math.max(1, Math.round(weaponStats.damage * (player.damageMult || 1) * echoFrac));
+  }
+  enemy.health = Math.max(0, enemy.health - meleeDamage);
+  if (player.vampSlash && player.health > 0) {
+    const vampTier = player.vampSlashTier || 1;
+    const healFrac = VAMP_SLASH_HEAL_FRAC + Math.max(0, vampTier - 1) * VAMP_SLASH_STACK_BONUS;
+    player.health = Math.min(playerMaxHp(player), player.health + Math.max(1, Math.round(meleeDamage * healFrac)));
+  }
+  if (player.poisonSword) {
+    const tier = player.poisonSwordTier != null ? player.poisonSwordTier : 1;
+    applyPoison(enemy, now, POISON_DURATION_MS, POISON_TICK_MS, POISON_TICK_DAMAGE + Math.max(0, tier - 1));
+  }
+  const usesLeft = player.trapSeed && Number.isFinite(player.trapSeedUsesLeft) ? player.trapSeedUsesLeft : 0;
+  if (usesLeft > 0) {
+    player.trapSeedUsesLeft = usesLeft - 1;
+    const ground = groundBelow(enemy.x, enemy.y + PLAYER_BODY_H, roomPlatforms(room), PLAYER_BODY_W, FLOOR_Y);
+    const trapTier = player.trapSeedTier || 1;
+    const durMs = TRAP_SEED_SPOT_DURATION_MS + Math.max(0, trapTier - 1) * 1500;
+    room.projectiles.push({
+      trapSeedSpot: true,
+      spawnedAt: now,
+      armedAt: now + TRAP_ARM_MS,
+      expiresAt: now + durMs,
+      x: Math.floor(enemy.x + (PLAYER_BODY_W - TRAP_SEED_SPOT_W) / 2),
+      y: Math.floor(ground - TRAP_SEED_SPOT_H),
+      w: TRAP_SEED_SPOT_W,
+      h: TRAP_SEED_SPOT_H,
+      vx: 0,
+      vy: 0,
+      targetIdx: idx === 0 ? 1 : 0,
+      damage: 0,
+    });
+  }
+  const push = applySnakeHit(player, enemy, weaponStats, dir, now);
+  if (!room.suplex) enemy.x = clampPlayerX(enemy.x + push);
+}
+
+function finishOnlineRound(room) {
+  const [p0, p1] = room.players;
+  const winnerIdx = room.crownCeremony.winnerIdx;
+  room.crownCeremony = null;
+  const loserIdx = winnerIdx === 0 ? 1 : 0;
+  const winnerHealth = room.players[winnerIdx].health;
+  const loserHealth = room.players[loserIdx].health;
+  const s0 = room.players[0].score;
+  const s1 = room.players[1].score;
+  room.roundResult = {
+    winnerIdx,
+    loserIdx,
+    winnerHealth,
+    loserHealth,
+    winnerScore: room.players[winnerIdx].score,
+    loserScore: room.players[loserIdx].score,
+  };
+  if (s0 >= WINS_TO_END_MATCH || s1 >= WINS_TO_END_MATCH) {
+    resetOnlineMatch(room);
+    room.levelIndex = nextLevelIndex(room.levelIndex);
+    room.intermissionStartedAt = Date.now();
+    room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
+    return;
+  }
+  room.round += 1;
+  room.levelIndex = nextLevelIndex(room.levelIndex);
+  room.intermissionStartedAt = Date.now();
+  p0.health = playerMaxHp(p0);
+  p1.health = playerMaxHp(p1);
+    if (p0.groundPound) p0.groundPoundUsesLeft = 2 + (p0.groundPoundStack || 0);
+    if (p1.groundPound) p1.groundPoundUsesLeft = 2 + (p1.groundPoundStack || 0);
+    if (p0.teleport) p0.teleportUsesLeft = 1 + (p0.teleportStack || 0);
+    if (p1.teleport) p1.teleportUsesLeft = 1 + (p1.teleportStack || 0);
+    if (p0.trapSeed) p0.trapSeedUsesLeft = 2 + Math.max(0, (p0.trapSeedTier || 1) - 1);
+    if (p1.trapSeed) p1.trapSeedUsesLeft = 2 + Math.max(0, (p1.trapSeedTier || 1) - 1);
+    p0.orbAmmo = playerAmmoMax(p0);
+    p1.orbAmmo = playerAmmoMax(p1);
+    p0.lastShotAt = Date.now();
+    p1.lastShotAt = Date.now();
+  p0.x = 220;
+  p1.x = 760;
+  p0.facing = 1;
+  p1.facing = -1;
+  p0.y = PLAYER_TOP_Y;
+  p1.y = PLAYER_TOP_Y;
+  p0.vy = 0;
+  p1.vy = 0;
+  p0.onGround = true;
+  p1.onGround = true;
+  p0.jumpsUsed = 0;
+  p1.jumpsUsed = 0;
+  room.projectiles = [];
+  room.snakes = null;
+  room.players.forEach((p) => {
+    p.charging = false;
+    p.chargeStart = 0;
+    p.orbReadyAt = 0;
+    p.jumpedSinceLanding = false;
+    p.jumpQueued = false;
+    p.suplexReadyAt = 0;
+    p.bowChargeStart = 0;
+    p.fireBreathing = false;
+    p.fireStartAt = 0;
+    p.fireNextDamageAt = 0;
+    p.fireCooldownUntil = 0;
+    p.freezeRootUntil = 0;
+    p.stunUntil = 0;
+    p.coilUntil = 0;
+    p.coilReadyAt = 0;
+    p.poisonUntil = 0;
+    p.poisonNextTickAt = 0;
+    p.poisonTickDamage = 0;
+    p.burnUntil = 0;
+    p.burnNextTickAt = 0;
+  });
+  if (s0 < WINS_TO_END_MATCH && s1 < WINS_TO_END_MATCH) {
+    const loserPlayer = room.players[loserIdx];
+    const pick = pickRandomBuffTripletServer(room.buffLastOfferedKey, loserPlayer);
+    const triplet = sanitizeBuffTripletForPlayerServer(pick.triplet, loserPlayer);
+    room.buffPickActive = true;
+    room.buffPickLoser = loserIdx;
+    room.buffPickOptions = triplet;
+    room.buffLastOfferedKey = [...triplet].sort().join("|");
+    room.buffPickInputUnlocked = true;
+    room.lockUntil = Date.now() + 10 * 60 * 1000;
+  } else {
+    room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
+  }
+}
+
+/** The last round's winner wears the crown until they lose a round. */
+function startCrownCeremony(room, winnerIdx, now) {
+  room.crownCeremony = { winnerIdx, kept: room.roundResult?.winnerIdx === winnerIdx, startedAt: now };
+  room.players[winnerIdx].score += 1;
+  room.intermissionStartedAt = 0;
+  room.lockUntil = now + CROWN_CEREMONY_MS + 1000;
+  room.projectiles = [];
+  room.suplex = null;
+  for (const p of room.players) {
+    p.vx = 0;
+    p.charging = false;
+    p.bowChargeStart = 0;
+    p.fireBreathing = false;
+    p.freezeRootUntil = 0;
+    p.stunUntil = 0;
+    p.coilUntil = 0;
+    p.coilReadyAt = 0;
+  }
+}
+
+function updateCrownCeremony(room, platforms, now) {
+  for (const p of room.players) {
+    if (p.onGround && p.vy >= 0) continue;
+    const previousBottom = p.y + PLAYER_BODY_H;
+    p.vy += GRAVITY;
+    p.y += p.vy;
+    let floor = PLAYER_TOP_Y + PLAYER_BODY_H;
+    for (const plat of platforms) {
+      const insideX = p.x + PLAYER_BODY_W > plat.x && p.x < plat.x + plat.w;
+      if (insideX && previousBottom <= plat.y && plat.y < floor) floor = plat.y;
+    }
+    if (p.vy >= 0 && p.y + PLAYER_BODY_H >= floor) {
+      p.y = floor - PLAYER_BODY_H;
+      p.vy = 0;
+      p.onGround = true;
+    }
+  }
+  if (now - room.crownCeremony.startedAt >= CROWN_CEREMONY_MS) finishOnlineRound(room);
+}
+
 function updateRoom(room) {
   const now = Date.now();
-  const platforms = platformsForRound(currentPlatformsForLevelIndex(room.levelIndex), room.round);
+  const platforms = roomPlatforms(room);
+  if (room.crownCeremony) {
+    updateCrownCeremony(room, platforms, now);
+    return;
+  }
   if (room.buffPickActive) {
-    const deadline = room.buffPickDeadline || room.buffUnlockAt || 0;
-    if (deadline && now >= deadline) {
+    // Players have unlimited time; only auto-pick if the loser has left the room.
+    if (!room.players[room.buffPickLoser]?.socketId) {
       const opts = Array.isArray(room.buffPickOptions) ? room.buffPickOptions : [];
       const pick = opts[Math.floor(Math.random() * opts.length)];
       const pl = room.players[room.buffPickLoser];
@@ -1145,8 +1517,6 @@ function updateRoom(room) {
       if (!pick || !settleOnlineBuffPick(room, pick, replace)) {
         room.buffPickActive = false;
         room.buffPickInputUnlocked = false;
-        room.buffUnlockAt = 0;
-        room.buffPickDeadline = 0;
         room.intermissionStartedAt = Date.now();
         room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
       }
@@ -1154,6 +1524,11 @@ function updateRoom(room) {
     return;
   }
   if (room.lockUntil > now) return;
+  room.bindWaitIdx = -1;
+  if (room.suplex) {
+    const { idx } = room.suplex;
+    if (stepSuplex(room.suplex, room.players[idx], room.players[1 - idx], now)) room.suplex = null;
+  }
 
   for (let pi = 0; pi < room.players.length; pi += 1) {
     const p = room.players[pi];
@@ -1162,14 +1537,18 @@ function updateRoom(room) {
     if (ammo < ammoMax) {
       const lastShotAt = p.lastShotAt || 0;
       if (now - lastShotAt >= AMMO_RELOAD_IDLE_MS) {
-        p.orbAmmo = Math.min(ammoMax, ammo + AMMO_RELOAD_AMOUNT);
+        p.orbAmmo = ammoMax;
         p.lastShotAt = now;
       }
     }
+    if (room.suplex) continue;
     const left = !!p.controls.left;
     const right = !!p.controls.right;
     const jump = !!p.controls.jump;
-    const rooted = (p.freezeRootUntil || 0) > now;
+    // Presses are queued on arrival, so a quick tap between two ticks still counts.
+    const jumpPressed = !!p.jumpQueued;
+    p.jumpQueued = false;
+    const rooted = (p.freezeRootUntil || 0) > now || isStunned(p, now) || isCoiled(p, now);
     const engulfedByEnemyFire = playerInEnemyFire(room, pi);
     if (p.fireBreathing && engulfedByEnemyFire) {
       p.fireBreathing = false;
@@ -1189,22 +1568,19 @@ function updateRoom(room) {
     })();
     const moveSpeed = moveSpeedBase * secondWindSpeedMult;
     p.vx = 0;
-    if (!rooted && left && !right) {
-      p.vx = -moveSpeed;
-      p.facing = -1;
+    if (left !== right && !isStunned(p, now)) {
+      p.facing = right ? 1 : -1;
+      if (!rooted) p.vx = p.facing * moveSpeed;
     }
-    if (!rooted && right && !left) {
-      p.vx = moveSpeed;
-      p.facing = 1;
-    }
-    if (!rooted && jump && !p.jumpHeld) {
-      const jumpMult = p.charging ? CHARGE_JUMP_HEIGHT_MULT : 1;
+    if (!rooted && jumpPressed) {
       if (p.infiniteJumps) {
-        p.vy = JUMP_VELOCITY * jumpMult;
+        p.vy = JUMP_VELOCITY * (1 + 0.06 * (p.skyJumpStacks || 0));
+        p.jumpedSinceLanding = true;
         p.onGround = false;
         p.jumpsUsed = Math.min((p.jumpsUsed || 0) + 1, 9);
       } else if (p.onGround || (p.jumpsUsed || 0) < 2) {
-        p.vy = JUMP_VELOCITY * jumpMult;
+        p.vy = JUMP_VELOCITY;
+        p.jumpedSinceLanding = true;
         p.onGround = false;
         p.jumpsUsed = (p.jumpsUsed || 0) + 1;
       }
@@ -1212,14 +1588,10 @@ function updateRoom(room) {
     p.jumpHeld = jump;
     const wasOnGround = !!p.onGround;
     const previousBottom = p.y + PLAYER_BODY_H;
-    const slowFall = p.charging && !p.onGround;
-    const heavyLandingFallMult =
-      p.heavyLanding && !p.onGround
-        ? HEAVY_LANDING_GRAVITY_MULT + Math.max(0, (p.heavyLandingTier || 1) - 1) * HEAVY_LANDING_STACK_GRAVITY_BONUS
-        : 1;
-    p.vy += GRAVITY * (slowFall ? CHARGE_AIR_GRAVITY_MULT : 1) * heavyLandingFallMult;
+    p.vy += GRAVITY * gravityMult(p);
     p.x = clampPlayerX(p.x + p.vx);
     p.y += p.vy;
+    clampToCeiling(p);
     const bottom = p.y + PLAYER_BODY_H;
     let landed = false;
     if (p.vy >= 0) {
@@ -1245,13 +1617,14 @@ function updateRoom(room) {
       p.onGround = false;
     }
     if (!wasOnGround && p.onGround && p.heavyLanding) {
+      if (p.jumpedSinceLanding) killSnakesIn(room.snakes, landingArea(p), platforms, bodyRect(p));
       const enemy = room.players[pi === 0 ? 1 : 0];
-      const dx = Math.abs((enemy.x + PLAYER_BODY_W / 2) - (p.x + PLAYER_BODY_W / 2));
-      if (dx <= HEAVY_LANDING_RANGE) {
+      if (heavyLandingHits(p, enemy, HEAVY_LANDING_RANGE) && !platformBlocksHit(room, p, enemy, platforms)) {
         const tier = p.heavyLandingTier || 1;
         const dmg = HEAVY_LANDING_DAMAGE + Math.max(0, tier - 1) * HEAVY_LANDING_STACK_BONUS;
         enemy.health = Math.max(0, enemy.health - dmg);
         enemy.vy = Math.min(enemy.vy || 0, HEAVY_LANDING_UPWARD_VY);
+        enemy.jumpedSinceLanding = false;
         enemy.onGround = false;
         enemy.jumpsUsed = Math.max(enemy.jumpsUsed || 0, 1);
       }
@@ -1269,9 +1642,10 @@ function updateRoom(room) {
       at.fireNextDamageAt = now;
     }
     const flame = fireBreathRectForPlayer(at);
-    const defRect = { x: def.x, y: def.y, w: PLAYER_BODY_W, h: PLAYER_BODY_H };
+    killSnakesIn(room.snakes, flame, platforms, bodyRect(at));
+    const burning = rectsOverlap(flame, bodyRect(def)) && !platformBlocksHit(room, at, def, platforms);
     while (at.fireNextDamageAt <= now) {
-      if (rectsOverlap(flame, defRect)) {
+      if (burning) {
         const heldMs = Math.max(0, at.fireNextDamageAt - (at.fireStartAt || at.fireNextDamageAt));
         const tierBonus = ((at.fireBreathTier || 1) - 1) * 2;
         const dmg = FIRE_BREATH_BASE_DAMAGE + Math.floor(heldMs / 1000) + tierBonus;
@@ -1282,35 +1656,48 @@ function updateRoom(room) {
   }
 
   for (const p of room.players) {
-    if (!p || (p.poisonUntil || 0) <= now) continue;
-    if (!p.poisonNextTickAt || p.poisonNextTickAt < now - POISON_TICK_MS * 3) {
-      p.poisonNextTickAt = now;
-    }
-    while (p.poisonNextTickAt <= now && p.poisonNextTickAt <= (p.poisonUntil || 0)) {
+    if (!p) continue;
+    for (let i = takeDueTicks(p, "poison", now, POISON_TICK_MS); i > 0; i -= 1) {
       const tickDmg = p.poisonTickDamage != null ? p.poisonTickDamage : POISON_TICK_DAMAGE;
       p.health = Math.max(0, p.health - tickDmg);
-      p.poisonNextTickAt += POISON_TICK_MS;
     }
   }
 
   for (const p of room.players) {
-    if (!p || (p.burnUntil || 0) <= now) continue;
-    if (!p.burnNextTickAt || p.burnNextTickAt < now - BURN_TICK_MS * 3) {
-      p.burnNextTickAt = now;
-    }
-    while (p.burnNextTickAt <= now && p.burnNextTickAt <= (p.burnUntil || 0)) {
-      p.health = Math.max(0, p.health - BURN_TICK_DAMAGE);
-      p.burnNextTickAt += BURN_TICK_MS;
+    if (!p) continue;
+    for (let i = takeDueTicks(p, "burn", now, BURN_TICK_MS); i > 0; i -= 1) {
+      p.health = Math.max(0, p.health - (p.burnTickDamage || BURN_TICK_DAMAGE));
     }
   }
 
   room.projectiles.forEach((shot) => {
     if ((shot.dormantUntil || 0) > now) return;
+    if (shot.arrow) {
+      // Arrows fly until they hit the opponent, a platform, or the edge of the map.
+      const victim = room.players[shot.targetIdx];
+      const contact = stepArrow(shot, bodyRect(victim), platforms);
+      if (contact !== "platform" && shootSnake(room.snakes, shot, bodyRect(victim))) {
+        shot.dead = true;
+      } else if (contact === "target") {
+        applyWeaponHit(room, shot.shooterIdx, { ...weaponStatsForId("bow"), damage: shot.damage }, now, shot.vx >= 0 ? 1 : -1);
+        if (shot.burnDamage) {
+          const burning = (victim.burnUntil || 0) > now;
+          victim.burnTickDamage = shot.burnDamage;
+          victim.burnUntil = Math.max(victim.burnUntil || 0, now + BURN_DURATION_MS);
+          if (!burning) victim.burnNextTickAt = now + BURN_TICK_MS;
+        }
+        shot.dead = true;
+      } else if (contact === "platform" || shot.x + shot.w < 0 || shot.x > VIEW_W) {
+        shot.dead = true;
+      }
+      return;
+    }
     if (shot.trapSeedSpot) {
       if ((shot.expiresAt || 0) <= now) {
         shot.dead = true;
         return;
       }
+      if ((shot.armedAt || 0) > now) return;
       const target = room.players[shot.targetIdx];
       const hit =
         shot.x < target.x + PLAYER_BODY_W &&
@@ -1318,11 +1705,13 @@ function updateRoom(room) {
         shot.y < target.y + PLAYER_BODY_H &&
         shot.y + shot.h > target.y;
       if (hit) {
-        target.poisonUntil = Math.max(target.poisonUntil || 0, now + TRAP_SEED_POISON_DURATION_MS);
-        target.poisonNextTickAt = now + TRAP_SEED_POISON_TICK_MS;
-        target.poisonTickDamage = TRAP_SEED_POISON_TICK_DAMAGE;
+        applyPoison(target, now, TRAP_SEED_POISON_DURATION_MS, TRAP_SEED_POISON_TICK_MS, TRAP_SEED_POISON_TICK_DAMAGE);
         shot.dead = true;
       }
+      return;
+    }
+    if (shot.venom && shot.expiresAt <= now) {
+      shot.dead = true;
       return;
     }
     shot.x += shot.vx;
@@ -1344,6 +1733,10 @@ function updateRoom(room) {
     }
     if (shot.dead) return;
     const target = room.players[shot.targetIdx];
+    if (shootSnake(room.snakes, shot, bodyRect(target))) {
+      shot.dead = true;
+      return;
+    }
     const hit =
       shot.x < target.x + PLAYER_BODY_W &&
       shot.x + shot.w > target.x &&
@@ -1352,6 +1745,7 @@ function updateRoom(room) {
     if (hit) {
       target.health = Math.max(0, target.health - shot.damage);
       if (shot.fireBurst) {
+        target.burnTickDamage = BURN_TICK_DAMAGE;
         target.burnUntil = Math.max(target.burnUntil || 0, now + BURN_DURATION_MS);
         target.burnNextTickAt = now + BURN_TICK_MS;
       }
@@ -1374,90 +1768,25 @@ function updateRoom(room) {
   });
   room.projectiles = room.projectiles.filter((s) => !s.dead);
 
-  if (p0.health <= 0 || p1.health <= 0) {
-    const winnerIdx = p0.health <= 0 ? 1 : 0;
-    const loserIdx = winnerIdx === 0 ? 1 : 0;
-    const winnerHealth = room.players[winnerIdx].health;
-    const loserHealth = room.players[loserIdx].health;
-    room.players[winnerIdx].score += 1;
-    const s0 = room.players[0].score;
-    const s1 = room.players[1].score;
-    room.roundResult = {
-      winnerIdx,
-      loserIdx,
-      winnerHealth,
-      loserHealth,
-      winnerScore: room.players[winnerIdx].score,
-      loserScore: room.players[loserIdx].score,
-    };
-    if (s0 >= WINS_TO_END_MATCH || s1 >= WINS_TO_END_MATCH) {
-      room.round = 1;
-      room.players[0].score = 0;
-      room.players[1].score = 0;
-    } else {
-      room.round += 1;
-    }
-    room.levelIndex = nextLevelIndex(room.levelIndex);
-    room.intermissionStartedAt = Date.now();
-    p0.health = playerMaxHp(p0);
-    p1.health = playerMaxHp(p1);
-      if (p0.groundPound) p0.groundPoundUsesLeft = 2 + (p0.groundPoundStack || 0);
-      if (p1.groundPound) p1.groundPoundUsesLeft = 2 + (p1.groundPoundStack || 0);
-      if (p0.teleport) p0.teleportUsesLeft = 1 + (p0.teleportStack || 0);
-      if (p1.teleport) p1.teleportUsesLeft = 1 + (p1.teleportStack || 0);
-      if (p0.trapSeed) p0.trapSeedUsesLeft = 2 + Math.max(0, (p0.trapSeedTier || 1) - 1);
-      if (p1.trapSeed) p1.trapSeedUsesLeft = 2 + Math.max(0, (p1.trapSeedTier || 1) - 1);
-      p0.orbAmmo = playerAmmoMax(p0);
-      p1.orbAmmo = playerAmmoMax(p1);
-      p0.lastShotAt = Date.now();
-      p1.lastShotAt = Date.now();
-    p0.x = 220;
-    p1.x = 760;
-    p0.y = PLAYER_TOP_Y;
-    p1.y = PLAYER_TOP_Y;
-    p0.vy = 0;
-    p1.vy = 0;
-    p0.onGround = true;
-    p1.onGround = true;
-    p0.jumpsUsed = 0;
-    p1.jumpsUsed = 0;
-    room.projectiles = [];
-    room.players.forEach((p) => {
-      p.charging = false;
-      p.chargeStart = 0;
-      p.fireBreathing = false;
-      p.fireStartAt = 0;
-      p.fireNextDamageAt = 0;
-      p.fireCooldownUntil = 0;
-      p.freezeRootUntil = 0;
-      p.poisonUntil = 0;
-      p.poisonNextTickAt = 0;
-      p.poisonTickDamage = 0;
-      p.burnUntil = 0;
-      p.burnNextTickAt = 0;
+  if (normalizeLevelIndex(room.levelIndex) === SNAKE_LEVEL_INDEX) {
+    room.snakes = room.snakes || createSnakes();
+    // Fighters caught in a suplex can't fight back, so snakes leave them alone.
+    stepSnakes(room.snakes, 1000 / 60, room.suplex ? [] : room.players, platforms, {
+      bodyW: PLAYER_BODY_W, bodyH: PLAYER_BODY_H, floorY: FLOOR_Y, viewW: VIEW_W, maxHp: playerMaxHp,
     });
-    if (s0 < WINS_TO_END_MATCH && s1 < WINS_TO_END_MATCH) {
-      const loserPlayer = room.players[loserIdx];
-      const pick = pickRandomBuffTripletServer(room.buffLastOfferedKey, loserPlayer);
-      const triplet = sanitizeBuffTripletForPlayerServer(pick.triplet, loserPlayer);
-      room.buffPickActive = true;
-      room.buffPickLoser = loserIdx;
-      room.buffPickOptions = triplet;
-      room.buffLastOfferedKey = [...triplet].sort().join("|");
-      room.buffPickInputUnlocked = true;
-      room.buffUnlockAt = Date.now() + BUFF_PICK_GATE_MS;
-      room.buffPickDeadline = room.buffUnlockAt;
-      room.lockUntil = Date.now() + 10 * 60 * 1000;
-    } else {
-      room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
-    }
   }
+
+  if (p0.health <= 0 || p1.health <= 0) startCrownCeremony(room, p0.health <= 0 ? 1 : 0, now);
 }
 
 setInterval(() => {
   for (const room of rooms.values()) {
+    // Two physics steps per 30Hz tick match the 60 steps per second of local play.
+    updateRoom(room);
     updateRoom(room);
     io.to(room.id).emit("match:state", {
+      serverNow: Date.now(),
+      bindWaitIdx: room.bindWaitIdx,
       round: room.round,
       levelIndex: normalizeLevelIndex(room.levelIndex),
       players: room.players.map((p) => ({
@@ -1472,6 +1801,20 @@ setInterval(() => {
         weapon: p.weapon || "sword",
         character: p.character || "knight",
         charging: p.charging,
+        vx: p.vx,
+        meleeCooldownMult: p.meleeCooldownMult,
+        meleeRangeScale: p.meleeRangeScale,
+        meleeSwingScale: p.meleeSwingScale,
+        lastMeleeAt: p.lastMeleeAt || 0,
+        chargeStartAt: p.charging ? p.chargeStart : 0,
+        instantMaxCharge: !!p.instantMaxCharge,
+        maxAmmo: playerAmmoMax(p),
+        infiniteAmmo: !!p.infiniteAmmo,
+        buffStacks: p.buffStacks || {},
+        suplex: !!p.suplex,
+        suplexReadyAt: p.suplexReadyAt || 0,
+        orbReadyAt: p.orbReadyAt || 0,
+        bowChargeMs: p.bowChargeStart ? Date.now() - p.bowChargeStart : null,
         fireBreath: !!p.fireBreath,
         groundPound: !!p.groundPound,
         groundPoundUsesLeft: p.groundPoundUsesLeft != null ? p.groundPoundUsesLeft : 0,
@@ -1481,20 +1824,28 @@ setInterval(() => {
         burnUntil: p.burnUntil || 0,
         burnNextTickAt: p.burnNextTickAt || 0,
         freezeRootUntil: p.freezeRootUntil || 0,
+        stunUntil: p.stunUntil || 0,
+        coilUntil: p.coilUntil || 0,
         fireBreathing: !!p.fireBreathing,
         fireStartAt: p.fireStartAt || 0,
         orbAmmo: p.orbAmmo != null ? p.orbAmmo : ORB_AMMO_PER_ROUND,
         cardLoadout: Array.isArray(p.cardLoadout) ? p.cardLoadout : [],
       })),
       projectiles: room.projectiles,
+      snakes: room.snakes || null,
+      suplex: room.suplex || null,
       lockUntil: room.lockUntil,
       intermissionStartedAt: room.intermissionStartedAt,
       buffPickActive: room.buffPickActive,
       buffPickLoser: room.buffPickLoser,
       buffPickInputUnlocked: room.buffPickInputUnlocked,
-      buffPickDeadline: room.buffPickDeadline || 0,
       buffPickOptions: room.buffPickOptions,
       roundResult: room.roundResult,
+      crownCeremony: room.crownCeremony && {
+        winnerIdx: room.crownCeremony.winnerIdx,
+        kept: room.crownCeremony.kept,
+        elapsedMs: Date.now() - room.crownCeremony.startedAt,
+      },
     });
   }
 }, 1000 / 30);
@@ -1505,6 +1856,17 @@ io.use((socket, next) => {
 });
 
 io.on("connection", (socket) => {
+  // A malformed or failing message must never take down the server for everyone.
+  const listen = socket.on.bind(socket);
+  socket.on = (event, handler) =>
+    listen(event, (payload, ack) => {
+      try {
+        handler(payload && typeof payload === "object" ? payload : {}, typeof ack === "function" ? ack : undefined);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error(`socket event ${event} failed`, err);
+      }
+    });
   const shareName = allocPlayerCode();
   const username = "";
   onlineLobby.set(socket.userId, { socketId: socket.id, shareName, username });
@@ -1664,7 +2026,7 @@ io.on("connection", (socket) => {
       const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
       if (!room) return;
       const parsed = Number(hits);
-      const grant = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : CHEAT_BLUE_MELEE_BURST_HITS;
+      const grant = Number.isFinite(parsed) && parsed > 0 ? Math.min(100, Math.floor(parsed)) : CHEAT_BLUE_MELEE_BURST_HITS;
       room.blueMeleeBurstHits = (room.blueMeleeBurstHits || 0) + grant;
     });
 
@@ -1675,82 +2037,75 @@ io.on("connection", (socket) => {
       const player = room.players[idx];
       const enemy = room.players[idx === 0 ? 1 : 0];
       if (!player) return;
-      const attackerInFire = playerInEnemyFire(room, idx);
+      const attackerInFire = !!room.suplex || isStunned(player, Date.now()) || playerInEnemyFire(room, idx);
 
-      player.controls = payload.controls || {};
-      if (characterAllowed(payload.character, addonSelection)) {
+      const c = payload.controls || {};
+      if (c.jump && !player.controls?.jump && !room.crownCeremony && !room.buffPickActive && !room.suplex && room.lockUntil <= Date.now()) {
+        player.jumpQueued = true;
+      }
+      player.controls = { left: !!c.left, right: !!c.right, jump: !!c.jump };
+      if (characterAllowed(payload.character, addonSelection, payload.playerLevel)) {
         player.character = payload.character;
       }
-      if (weaponAllowed(payload.weapon, player.character || "knight", addonSelection)) {
+      if (weaponAllowed(payload.weapon, player.character || "knight", addonSelection, payload.playerLevel)) {
+        const missing = playerMaxHp(player) - player.health;
         player.weapon = payload.weapon;
+        // Keep any damage already taken when the weapon changes max health.
+        player.health = Math.max(0, playerMaxHp(player) - missing);
       }
+      // Only the first choice counts, so it can't be repeated or used to heal.
+      if (!player.startingAbilityChosen) {
+        const missing = playerMaxHp(player) - player.health;
+        grantStartingAbility(player, payload.startingAbilities || payload.startingAbility);
+        player.health = Math.max(0, playerMaxHp(player) - missing);
+      }
+      if (room.crownCeremony) return;
+      if (payload.action === "cancel") {
+        player.charging = false;
+        player.bowChargeStart = 0;
+        if (player.fireBreathing) player.fireCooldownUntil = Date.now() + FIRE_BREATH_COOLDOWN_MS;
+        player.fireBreathing = false;
+        return;
+      }
+      if (payload.action && (room.buffPickActive || room.lockUntil > Date.now())) return;
+      if (payload.action === "bowChargeStart") {
+        const now = Date.now();
+        if (player.weapon === "bow" && !attackerInFire && !room.buffPickActive && room.lockUntil <= now) {
+          player.bowChargeStart = now;
+        }
+      }
+      if (payload.action === "bowChargeCancel") player.bowChargeStart = 0;
       if (payload.action === "melee") {
+        const bowHeldMs = player.bowChargeStart ? Date.now() - player.bowChargeStart : 0;
+        player.bowChargeStart = 0;
         if (attackerInFire) return;
         const weaponStats = weaponStatsForId(player.weapon);
         const cdMult = player.meleeCooldownMult != null ? player.meleeCooldownMult : 1;
         const cooldownMs = Math.max(MIN_MELEE_COOLDOWN_MS, Math.round(weaponStats.cooldownMs * cdMult));
-        const effectiveCooldownMs =
-          weaponStats.id === "staff" ? cooldownMs + STAFF_SWING_DURATION_MS : cooldownMs;
         const now = Date.now();
-        if (effectiveCooldownMs > 0 && now - (player.lastMeleeAt || 0) < effectiveCooldownMs) return;
+        // Small allowance for network jitter between two inputs.
+        if (now - (player.lastMeleeAt || 0) < cooldownMs - 50) return;
         player.lastMeleeAt = now;
-        const meleeRange =
-          MELEE_RANGE *
-          (player.meleeRangeScale != null ? player.meleeRangeScale : 1) *
-          (weaponStats.rangeScale || 1);
-        const inRange = Math.abs(player.x - enemy.x) <= meleeRange;
-        const facingToward = (enemy.x - player.x) * player.facing > 0;
-        if (inRange && facingToward) {
-          let meleeDamage = Math.round(weaponStats.damage * (player.damageMult || 1));
-          meleeDamage = Math.round(meleeDamage * secondWindDamageMultiplier(player));
-          if (idx === 0 && (room.blueMeleeBurstHits || 0) > 0) {
-            meleeDamage = CHEAT_BLUE_MELEE_BURST_DAMAGE;
-            room.blueMeleeBurstHits -= 1;
+        if (weaponStats.id === "bow") {
+          if (room.buffPickActive || room.lockUntil > now) return;
+          for (const arrow of createVolley(player, idx, PLAYER_BODY_W, bowHeldMs)) {
+            room.projectiles.push({ ...arrow, targetIdx: idx === 0 ? 1 : 0 });
           }
-          if (player.echoSlash) {
-            const echoTier = player.echoSlashTier || 1;
-            const echoFrac = ECHO_SLASH_BONUS_FRAC + Math.max(0, echoTier - 1) * ECHO_SLASH_STACK_BONUS_FRAC;
-            meleeDamage += Math.max(1, Math.round(weaponStats.damage * (player.damageMult || 1) * echoFrac));
-          }
-          enemy.health = Math.max(0, enemy.health - meleeDamage);
-          if (player.vampSlash) {
-            const vampTier = player.vampSlashTier || 1;
-            const healFrac = VAMP_SLASH_HEAL_FRAC + Math.max(0, vampTier - 1) * VAMP_SLASH_STACK_BONUS;
-            player.health = Math.min(playerMaxHp(player), player.health + Math.max(1, Math.round(meleeDamage * healFrac)));
-          }
-          if (player.poisonSword) {
-            enemy.poisonUntil = Math.max(enemy.poisonUntil || 0, now + POISON_DURATION_MS);
-            enemy.poisonNextTickAt = now + POISON_TICK_MS;
-            const tier = player.poisonSwordTier != null ? player.poisonSwordTier : 1;
-            enemy.poisonTickDamage = POISON_TICK_DAMAGE + Math.max(0, tier - 1);
-          }
-          if (player.trapSeed) {
-            const usesLeft = Number.isFinite(player.trapSeedUsesLeft) ? player.trapSeedUsesLeft : 0;
-            if (usesLeft <= 0) return;
-            player.trapSeedUsesLeft = usesLeft - 1;
-            const trapTier = player.trapSeedTier || 1;
-            const durMs = TRAP_SEED_SPOT_DURATION_MS + Math.max(0, trapTier - 1) * 1500;
-            room.projectiles.push({
-              trapSeedSpot: true,
-              spawnedAt: now,
-              expiresAt: now + durMs,
-              x: Math.floor(enemy.x + (PLAYER_BODY_W - TRAP_SEED_SPOT_W) / 2),
-              y: Math.floor(enemy.y + PLAYER_BODY_H - TRAP_SEED_SPOT_H),
-              w: TRAP_SEED_SPOT_W,
-              h: TRAP_SEED_SPOT_H,
-              vx: 0,
-              vy: 0,
-              targetIdx: idx === 0 ? 1 : 0,
-              damage: 0,
-            });
-          }
-          const dir = enemy.x >= player.x ? 1 : -1;
-          enemy.x = clampPlayerX(enemy.x + dir * weaponStats.knockback);
+          return;
+        }
+        player.x = clampPlayerX(player.x + cobraStrikeDistance(player, enemy, weaponStats, PLAYER_BODY_H, now));
+        const spit = createVenomSpit(player, weaponStats, PLAYER_BODY_W, now);
+        if (spit) room.projectiles.push({ ...spit, targetIdx: idx === 0 ? 1 : 0 });
+        killSnakesIn(room.snakes, meleeSnakeArea(player, weaponStats, PLAYER_BODY_W, PLAYER_BODY_H), roomPlatforms(room), bodyRect(player));
+        if (meleeConnects(player, enemy, weaponStats, PLAYER_BODY_H) && !platformBlocksHit(room, player, enemy)) {
+          applyWeaponHit(room, idx, weaponStats, now, player.facing || 1);
         }
       }
       if (payload.action === "chargeStart") {
+        if (Date.now() < (player.orbReadyAt || 0)) return;
         if (attackerInFire) return;
-        if (player.fireBreathing) return;
+        if (player.fireBreathing || player.charging) return;
+        if ((player.orbAmmo != null ? player.orbAmmo : playerAmmoMax(player)) < 1) return;
         player.charging = true;
         player.chargeStart = Date.now();
       }
@@ -1760,54 +2115,54 @@ io.on("connection", (socket) => {
           return;
         }
         const heldMs = Date.now() - player.chargeStart;
-        if (heldMs >= MELEE_QUICK_TAP_MS) {
-          const orbCost = 1;
-          const ammo = player.orbAmmo != null ? player.orbAmmo : playerAmmoMax(player);
-          if (ammo < orbCost) {
-            player.charging = false;
-            return;
-          }
-          const cappedMs = player.instantMaxCharge
-            ? CHARGE_SCALE_MS
-            : Math.min(heldMs, MAX_CHARGE_MS);
-          const shot = chargedShotFromHeldMs(cappedMs);
-          const centerY = 544;
-          const freezeBonus = player.freezeRootBonusMs || 0;
-          const instBonus = player.instantMaxCharge ? player.instantChargeBonusDmg || 0 : 0;
-          const burstCount = Math.max(1, player.burstCount || 1);
-          const baseDamage =
-            Math.round(shot.damage * (player.damageMult || 1) * secondWindDamageMultiplier(player)) +
-            instBonus;
-          const freezeTriangleUntil = player.freezeShot ? Date.now() + FREEZE_HIT_ROOT_MS + freezeBonus : 0;
-          const freezeRootMs = player.freezeShot ? FREEZE_HIT_ROOT_MS + freezeBonus : 0;
-          const spawn = (vx, vy = 0, xOffset = 0, delayMs = 0) =>
-            room.projectiles.push({
-              x: player.x + 20 + xOffset,
-              y: centerY - shot.h / 2,
-              w: shot.w,
-              h: shot.h,
-              vx,
-              vy,
-              damage: baseDamage,
-              freezeTriangleUntil,
-              freezeRootMs,
-              ricochetLeft: player.ricochetOrb ? 1 + Math.max(0, (player.ricochetOrbTier || 1) - 1) : 0,
-              dormantUntil: delayMs > 0 ? Date.now() + delayMs : 0,
-              targetIdx: idx === 0 ? 1 : 0,
-            });
-          for (let i = 0; i < burstCount; i += 1) spawn(player.facing * shot.speed, 0, 0, i * 70);
-          if (player.freezeShot) {
-            const dir = player.facing >= 0 ? 1 : -1;
-            spawn(player.facing * shot.speed, 0, -dir * FREEZE_TRAIL_ORB_OFFSET);
-          }
-          player.orbAmmo = ammo - orbCost;
-          player.lastShotAt = Date.now();
+        const orbCost = 1;
+        const ammo = player.orbAmmo != null ? player.orbAmmo : playerAmmoMax(player);
+        if (ammo < orbCost) {
+          player.charging = false;
+          return;
         }
+        const cappedMs = player.instantMaxCharge
+          ? CHARGE_SCALE_MS
+          : Math.min(heldMs, MAX_CHARGE_MS);
+        const shot = chargedShotFromHeldMs(cappedMs);
+        const centerY = player.y + Math.floor(PLAYER_BODY_H * 0.42) + 3;
+        const freezeBonus = player.freezeRootBonusMs || 0;
+        const instBonus = (player.instantMaxCharge ? player.instantChargeBonusDmg || 0 : 0) + infiniteAmmoBonus(player);
+        const burstCount = Math.max(1, player.burstCount || 1);
+        const baseDamage =
+          Math.round(shot.damage * (player.damageMult || 1) * secondWindDamageMultiplier(player)) +
+          instBonus;
+        const freezeTriangleUntil = player.freezeShot ? Date.now() + FREEZE_HIT_ROOT_MS + freezeBonus : 0;
+        const freezeRootMs = player.freezeShot ? FREEZE_HIT_ROOT_MS + freezeBonus : 0;
+        const spawn = (vx, vy = 0, xOffset = 0, delayMs = 0) =>
+          room.projectiles.push({
+            // Keep shots spawned near a wall on screen.
+            x: Math.max(0, Math.min(VIEW_W - shot.w, player.x + 20 + xOffset)),
+            y: centerY - shot.h / 2,
+            w: shot.w,
+            h: shot.h,
+            vx,
+            vy,
+            damage: baseDamage,
+            freezeTriangleUntil,
+            freezeRootMs,
+            ricochetLeft: player.ricochetOrb ? 1 + Math.max(0, (player.ricochetOrbTier || 1) - 1) : 0,
+            dormantUntil: delayMs > 0 ? Date.now() + delayMs : 0,
+            targetIdx: idx === 0 ? 1 : 0,
+          });
+        for (let i = 0; i < burstCount; i += 1) spawn(player.facing * shot.speed, 0, 0, i * 70);
+        if (player.freezeShot) {
+          const dir = player.facing >= 0 ? 1 : -1;
+          spawn(player.facing * shot.speed, 0, -dir * FREEZE_TRAIL_ORB_OFFSET);
+        }
+        if (!player.infiniteAmmo) player.orbAmmo = ammo - orbCost;
+        player.lastShotAt = Date.now();
+        player.orbReadyAt = ORB_COOLDOWN_MS > 0 ? player.lastShotAt + ORB_COOLDOWN_MS : 0;
         player.charging = false;
       }
       if (payload.action === "fireStart" && player.fireBreath && playerIsDragon(player)) {
         if (attackerInFire) return;
-        if ((player.fireCooldownUntil || 0) > Date.now()) return;
+        if (player.fireBreathing || (player.fireCooldownUntil || 0) > Date.now()) return;
         player.fireBreathing = true;
         player.fireStartAt = Date.now();
         player.fireNextDamageAt = Date.now();
@@ -1827,6 +2182,7 @@ io.on("connection", (socket) => {
         player.groundPoundUsesLeft = usesLeft - 1;
         const atkLayer = groundedLayerY(player);
         const defLayer = groundedLayerY(enemy);
+        poundSnakes(room.snakes, atkLayer);
         if (atkLayer == null || defLayer == null || Math.abs(atkLayer - defLayer) > GROUND_POUND_LAYER_EPSILON) {
           return;
         }
@@ -1837,16 +2193,25 @@ io.on("connection", (socket) => {
         enemy.onGround = false;
         enemy.jumpsUsed = Math.max(enemy.jumpsUsed || 0, 1);
       }
+      if (payload.action === "suplex" && !attackerInFire && canSuplex(player, enemy, PLAYER_BODY_H, Date.now()) && !platformBlocksHit(room, player, enemy)) {
+        const world = { bodyW: PLAYER_BODY_W, bodyH: PLAYER_BODY_H, floorY: FLOOR_Y, clampX: clampPlayerX };
+        room.suplex = createSuplex(idx, player, enemy, roomPlatforms(room), world, Date.now());
+        for (const p of room.players) {
+          p.coilUntil = 0;
+          p.jumpedSinceLanding = false;
+          p.jumpQueued = false;
+          p.charging = false;
+          p.bowChargeStart = 0;
+          if (p.fireBreathing) p.fireCooldownUntil = Date.now() + FIRE_BREATH_COOLDOWN_MS;
+          p.fireBreathing = false;
+        }
+      }
       if (payload.action === "teleport" && player.teleport) {
         if (attackerInFire) return;
         const usesLeft = Number.isFinite(player.teleportUsesLeft) ? player.teleportUsesLeft : 0;
         if (usesLeft <= 0) return;
-        const dir = enemy.facing || (enemy.x >= player.x ? 1 : -1);
-        const targetX = clampPlayerX(enemy.x - dir * (PLAYER_BODY_W + 10));
         player.teleportUsesLeft = usesLeft - 1;
-        player.x = targetX;
-        player.y = enemy.y;
-        player.vx = 0;
+        placeBehind(player, enemy, PLAYER_BODY_W, clampPlayerX);
       }
     });
 
@@ -1859,30 +2224,16 @@ io.on("connection", (socket) => {
       settleOnlineBuffPick(room, buffId, replaceBuffId || null);
     });
 
-    socket.on("fire:bind:done", () => {
-      const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
-      if (!room) return;
-      const idx = room.players.findIndex((p) => p.socketId === socket.id);
-      if (!room.players[idx]?.fireBreath) return;
-      room.intermissionStartedAt = Date.now();
-      room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
-    });
-    socket.on("ground:bind:done", () => {
-      const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
-      if (!room) return;
-      const idx = room.players.findIndex((p) => p.socketId === socket.id);
-      if (!room.players[idx]?.groundPound) return;
-      room.intermissionStartedAt = Date.now();
-      room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
-    });
-    socket.on("teleport:bind:done", () => {
-      const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
-      if (!room) return;
-      const idx = room.players.findIndex((p) => p.socketId === socket.id);
-      if (!room.players[idx]?.teleport) return;
-      room.intermissionStartedAt = Date.now();
-      room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
-    });
+    for (const event of ["fire:bind:done", "ground:bind:done", "teleport:bind:done", "suplex:bind:done"]) {
+      socket.on(event, () => {
+        const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
+        if (!room || room.bindWaitIdx < 0) return;
+        if (room.players[room.bindWaitIdx].socketId !== socket.id) return;
+        room.bindWaitIdx = -1;
+        room.intermissionStartedAt = Date.now();
+        room.lockUntil = room.intermissionStartedAt + ROUND_INTERMISSION_MS;
+      });
+    }
 
     socket.on("match:join", ({ roomId }) => {
       if (rooms.has(roomId)) socket.join(roomId);
@@ -1899,8 +2250,7 @@ io.on("connection", (socket) => {
           io.to(roomId).emit("match:end", { reason: "Host disconnected" });
           rooms.delete(roomId);
         } else {
-          room.players[1].id = null;
-          room.players[1].socketId = null;
+          releaseGuest(room);
         }
       }
     });

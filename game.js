@@ -108,12 +108,13 @@ function drawOrbAmmoBarHud(vc, x, y, p, color, shortLabel) {
   vc.textAlign = "left";
   vc.textBaseline = "top";
   const sub = ammo <= 0 ? "#ffb4b0" : "#dce6ff";
-  hudStrokeFillText(vc, `${shortLabel} orbs  ${ammo} / ${max}`, x + 8, y + bh + 6, sub);
+  const wait = ammo > 0 && orbOnCooldown(p) ? `  ·  wait ${((p.orbReadyAt - Date.now()) / 1000).toFixed(1)}s` : "";
+  hudStrokeFillText(vc, `${shortLabel} orbs  ${p.infiniteAmmo ? "∞" : `${ammo} / ${max}`}${wait}`, x + 8, y + bh + 6, sub);
   vc.restore();
 }
 
 function drawRoundIntermissionHud(vc) {
-  if (localState.buffPickActive) return;
+  if (localState.buffPickActive || localState.crownCeremony) return;
   const now = Date.now();
   let start = 0;
   let end = 0;
@@ -124,17 +125,17 @@ function drawRoundIntermissionHud(vc) {
     start = roundIntermissionStartAt;
     end = roundLockUntil;
   }
-  if (start <= 0 || now >= end) return;
-  const elapsed = now - start;
-  const tick = Math.floor(elapsed / 1000);
-  let label = null;
-  if (tick < 3) label = String(3 - tick);
-  else if (tick < 4) label = "GO!";
-  if (label == null) return;
+  if (start <= 0 || end <= start) return;
+  // Fighters are released the moment "GO!" appears.
+  const going = now >= end;
+  if (going && now >= end + 700) return;
+  const label = going ? "GO!" : String(Math.max(1, Math.ceil((end - now) / 1000)));
   vc.save();
   vc.imageSmoothingEnabled = true;
-  vc.fillStyle = "rgba(8,10,20,0.68)";
-  vc.fillRect(0, 0, VIEW_W, VIEW_H);
+  if (!going) {
+    vc.fillStyle = "rgba(8,10,20,0.68)";
+    vc.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
   vc.textAlign = "center";
   vc.textBaseline = "middle";
   vc.font = '800 96px "DM Sans", system-ui, sans-serif';
@@ -144,7 +145,7 @@ function drawRoundIntermissionHud(vc) {
   vc.fillStyle = "#fde047";
   vc.fillText(label, VIEW_W / 2, VIEW_H / 2 - 24);
   const result = localState.roundResult;
-  if (result && Number.isInteger(result.winnerIdx) && Number.isInteger(result.loserIdx)) {
+  if (!going && result && Number.isInteger(result.winnerIdx) && Number.isInteger(result.loserIdx)) {
     const winnerName = result.winnerIdx === 0 ? "Blue" : "Red";
     const loserName = result.loserIdx === 0 ? "Blue" : "Red";
     const winnerColor = result.winnerIdx === 0 ? "#7ec8ff" : "#ff9aa3";
@@ -213,6 +214,29 @@ function drawHudOnView() {
   // HP lives on the fighters (vertical bars above heads). Top HUD keeps orbs + match info only.
   drawOrbAmmoBarHud(vc, 18, 12, p0, p0.color, "Blue");
   drawOrbAmmoBarHud(vc, VIEW_W - 278, 12, p1, p1.color, "Red");
+  [p0, p1].forEach((p, i) => {
+    if (!p.suplex) return;
+    const wait = (p.suplexReadyAt || 0) - Date.now();
+    vc.font = HUD_FONT_SMALL;
+    vc.textAlign = "left";
+    vc.textBaseline = "top";
+    hudStrokeFillText(vc, `Suplex  ${wait > 0 ? `${(wait / 1000).toFixed(1)}s` : "ready"}`, i ? VIEW_W - 270 : 26, 58, wait > 0 ? "#c8d0e0" : "#fde047");
+  });
+  // Owned powers and their stacks, along the ground below the fight.
+  [p0, p1].forEach((p, i) => {
+    const cards = p.cardLoadout || [];
+    if (!cards.length) return;
+    vc.font = '600 18px "DM Sans", system-ui, sans-serif';
+    vc.textBaseline = "middle";
+    vc.textAlign = i ? "right" : "left";
+    const text = cards
+      .map((id) => {
+        const n = AddonCatalog.buffStacks(p, id);
+        return n > 1 ? `${buffIcon(id)}×${n}` : buffIcon(id);
+      })
+      .join("  ");
+    hudStrokeFillText(vc, text, i ? VIEW_W - 20 : 20, VIEW_H - 30, "#f4f7ff");
+  });
   const lvl = currentLevel();
   vc.textAlign = "center";
   vc.textBaseline = "alphabetic";
@@ -237,6 +261,42 @@ function drawHudOnView() {
     vc.font = HUD_FONT_MAIN;
     hudStrokeFillText(vc, `Host code: ${myShareName}`, VIEW_W / 2, 72, "#7ec8ff");
   }
+  if (mode === "single") {
+    const trend = botAdaptTrend();
+    vc.textAlign = "center";
+    vc.font = HUD_FONT_SMALL;
+    hudStrokeFillText(vc, `${BOT_LEVELS[botLevel].label} bot${trend ? `  ·  ${trend}` : ""}`, VIEW_W / 2, 70, "rgba(228,235,255,0.95)");
+  }
+  if (onSnakeLevel() && !localState.crownCeremony) {
+    const left = Math.ceil((AddonCatalog.SNAKE_DELAY_MS - (localState.snakes?.elapsedMs || 0)) / 1000);
+    const alive = !localState.snakes || localState.snakes.list.some((s) => s.state !== "gone");
+    if (alive) {
+      vc.textAlign = "center";
+      vc.textBaseline = "alphabetic";
+      vc.font = HUD_FONT_MAIN;
+      const text = left > 0 ? `🐍 Snakes drop in ${left}s` : "🐍 Snakes!";
+      hudStrokeFillText(vc, text, VIEW_W / 2, 94, left > 10 ? "#bef264" : "#fca5a5");
+    }
+  }
+  if (mode !== "multi") {
+    vc.textAlign = "center";
+    vc.textBaseline = "middle";
+    vc.font = '700 18px "DM Sans", system-ui, sans-serif';
+    hudStrokeFillText(vc, `★ Level ${playerLevel}`, VIEW_W / 2, VIEW_H - 30, "#fde047");
+    if (localState.crownCeremony?.leveledUp) {
+      vc.font = '800 56px "DM Sans", system-ui, sans-serif';
+      hudStrokeFillText(vc, `+${LEVELS_PER_MATCH_WIN} Levels!`, VIEW_W / 2, 170, "#fde047");
+      vc.font = '700 28px "DM Sans", system-ui, sans-serif';
+      hudStrokeFillText(vc, `You are now Level ${playerLevel}`, VIEW_W / 2, 222, "#f4f7ff");
+      if (snakeWeaponUnlocked() && playerLevel - LEVELS_PER_MATCH_WIN < AddonCatalog.SNAKE_WEAPON.unlockLevel) {
+        hudStrokeFillText(vc, "🐍 Snake weapon unlocked!", VIEW_W / 2, 266, "#bef264");
+      }
+      const fighterLevel = AddonCatalog.SNAKE_FIGHTER.unlockLevel;
+      if (playerLevel >= fighterLevel && playerLevel - LEVELS_PER_MATCH_WIN < fighterLevel) {
+        hudStrokeFillText(vc, "🐍 Snake fighter unlocked!", VIEW_W / 2, 266, "#bef264");
+      }
+    }
+  }
   vc.textAlign = "left";
   if (overlayEl.classList.contains("hidden") && !localState.buffPickActive) {
     drawRoundIntermissionHud(vc);
@@ -254,8 +314,12 @@ const PLAYER_BODY_H = 34;
  * Draw sprites larger than the hitbox so fighters read as characters, not colored bars.
  * Collision stays on PLAYER_BODY_*; feet still pin to the hitbox bottom.
  */
-const PLAYER_DRAW_W = 58;
+/** Every fighter except Funus is drawn at this same height. */
 const PLAYER_DRAW_H = 72;
+const FUNUS_DRAW_H = 60;
+function fighterDrawH(characterId) {
+  return characterId === "funus" ? FUNUS_DRAW_H : PLAYER_DRAW_H;
+}
 /** Keeps the wider fighter graphic inside the canvas when walking to either edge. */
 const PLAYER_SCREEN_PAD = 28;
 function clampPlayerX(x) {
@@ -277,20 +341,17 @@ const HUD_FONT_MAIN = '600 15px "DM Sans", system-ui, sans-serif';
 const HUD_FONT_SMALL = '500 13px "DM Sans", system-ui, sans-serif';
 const HUD_FONT_TITLE = '600 17px "DM Sans", system-ui, sans-serif';
 const GRAVITY = 0.7;
-/** While charging in the air, gravity is multiplied by this (lower = floatier). */
-const CHARGE_AIR_GRAVITY_MULT = 0.26;
-const CHARGE_JUMP_HEIGHT_MULT = 0.72;
 const JUMP_VELOCITY = -12.5;
 /** No minimum hold before orb appears; shot power scales from first frame of hold. */
 const CHARGE_THRESHOLD_MS = 0;
-/** Between-round intermission: 3-2-1 + GO + brief pause before fighters move again */
-const ROUND_INTERMISSION_MS = 4000;
+/** Between-round intermission: 3-2-1, then fighters move as soon as GO appears. */
+const ROUND_INTERMISSION_MS = 3000;
+/** Pause after a knockout so players see the winner get the crown. */
+const CROWN_CEREMONY_MS = 2500;
 const MAX_CHARGE_MS = 12000;
 /** Shorter scale = max charge reached faster */
 const CHARGE_SCALE_MS = 3200;
-/** Buff cards stay up this long before a tap or key can choose one. */
-const BUFF_PICK_GATE_MS = 8000;
-/** After the cards unlock, the computer waits this long before it picks. */
+/** Players have unlimited time to pick a buff; only the computer picks on a timer. */
 const BUFF_BOT_THINK_MS = 8000;
 /** All buffs in the pool; each pick shows 3 different cards chosen at random. */
 const BUFF_POOL = [
@@ -303,7 +364,7 @@ const BUFF_POOL = [
   "meleeLong",
   "fireBreath",
   "freeze",
-  "groundPound",
+  "suplex",
   "poisonSword",
   "teleport",
   "vampSlash",
@@ -312,13 +373,15 @@ const BUFF_POOL = [
   "ricochetOrb",
   "trapSeed",
   "echoSlash",
+  ...AddonCatalog.BOW_BUFFS,
+  ...AddonCatalog.SNAKE_BUFFS,
 ];
 const BUFF_DEFS = {
   triple: { name: "Burst", desc: "+1 bullet per shot (fires in sequence)", icon: "🔺" },
   tank: { name: "Tank", desc: "+75 max HP for the match", icon: "🛡️" },
   power: { name: "Power", desc: "+35% damage for the match", icon: "⚡" },
   infiniteJumps: { name: "Sky", desc: "Unlimited mid-air jumps", icon: "🪽" },
-  infiniteAmmo: { name: "Ammo+", desc: "+1 max ammo (stacks)", icon: "♾️" },
+  infiniteAmmo: { name: "Infinite Ammo", desc: "Unlimited orbs for the match (+3 orb damage per extra stack)", icon: "♾️" },
   instantMaxCharge: { name: "Overcharge", desc: "Shots are always full tier V", icon: "💥" },
   meleeLong: { name: "Duelist", desc: "Melee range and swing 2× longer", icon: "🗡️" },
   fireBreath: {
@@ -328,6 +391,7 @@ const BUFF_DEFS = {
   },
   freeze: { name: "Freeze", desc: "Orbs root enemies on hit and fire a trailing orb", icon: "❄️" },
   groundPound: { name: "Ground Pound", desc: "Map a key to slam: same ground layer launches + 25% damage", icon: "🪨" },
+  suplex: { name: "Suplex", desc: "Map a key to grab a nearby opponent and throw them to the ground for 30 damage and a 1s stun (5s cooldown, +10 damage per stack)", icon: "🤼" },
   poisonSword: { name: "Poison Sword", desc: "Melee/staff hits poison for 5s: green flash + damage over time", icon: "☠️" },
   teleport: { name: "Teleport", desc: "Map a key to teleport to your opponent once per round", icon: "🌀" },
   vampSlash: { name: "Vamp Slash", desc: "Heal for 30% of melee damage dealt (stacks)", icon: "🩸" },
@@ -336,6 +400,14 @@ const BUFF_DEFS = {
   ricochetOrb: { name: "Ricochet Orb", desc: "Orbs bounce once off walls/platforms (stacks)", icon: "🪃" },
   trapSeed: { name: "Trap Seed", desc: "Melee plants a seed spot; stepping in poisons for 10s (2 dmg/sec)", icon: "🌱" },
   echoSlash: { name: "Echo Slash", desc: "Melee hits add bonus echo damage (stacks)", icon: "👻" },
+  multiShot: { name: "Multi-Shot", desc: "Each bow shot fires an extra arrow at 60% damage", icon: "🏹" },
+  quickDraw: { name: "Quick Draw", desc: "Bow charges 50% faster", icon: "⏱️" },
+  fireArrows: { name: "Fire Arrows", desc: "Arrows set enemies on fire for 5s", icon: "🔥" },
+  homingArrows: { name: "Homing Arrows", desc: "Arrows curve toward your opponent and climb over platforms", icon: "🎯" },
+  venomSpit: { name: "Venom Spit", desc: "Every Snake swing also spits a glob of venom for 6 damage", icon: "🟢" },
+  constrict: { name: "Constrict", desc: "Snake hits pull your opponent in and coil them in place", icon: "🪢" },
+  toxicFangs: { name: "Toxic Fangs", desc: "Snake hits poison for 4 damage a second over 3s", icon: "🐍" },
+  cobraStrike: { name: "Cobra Strike", desc: "Lunge forward with every Snake swing", icon: "➡️" },
   fungalBloom: { name: "Fungal Bloom", desc: "Damaging poisoned foes spawns toxic bloom spots", icon: "🍄" },
   sporeDash: { name: "Spore Dash", desc: "Jumping grants a short burst of speed", icon: "🏃" },
   thornSkin: { name: "Thorn Skin", desc: "Melee attackers take reflect damage", icon: "🌵" },
@@ -433,19 +505,22 @@ function pickRandomBuffTriplet(loserIdx) {
   return { triplet, key: [...triplet].sort().join("|") };
 }
 const SWING_DURATION_MS = 160;
-/** Bat swing reach (shorter than before) */
-const MELEE_RANGE = 48;
 /** Horizontal push on defender when melee connects */
 const MELEE_KNOCKBACK_VX = 50;
-const STAFF_DAMAGE = 20;
+const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_VX = 70;
-const STAFF_COOLDOWN_MS = 500;
+const STAFF_COOLDOWN_MS = 800;
 const STAFF_SWING_DURATION_MS = 220;
-const SWORD_COOLDOWN_MS = 0;
-const STACK_COOLDOWN_REDUCTION_MULT = 0.9;
-const MIN_MELEE_COOLDOWN_MS = 150;
+const SWORD_COOLDOWN_MS = 450;
+const MIN_MELEE_COOLDOWN_MS = 300;
 const STAFF_SWING_FRAMES = 5;
-const STAFF_SWING_ANIM_SPEED = 2.5;
+/** Swing arc in facing space: positive points down, negative points up. */
+const SWING_ARC_LOW = Math.PI * 0.36;
+const SWING_ARC_HIGH = -Math.PI / 2;
+/** Fraction of the swing spent moving; the rest holds the final pose before it disappears. */
+const SWING_ARC_TRAVEL = 0.85;
+/** Heavy chopping and smashing weapons strike downward; lighter ones slash upward. */
+const DOWNWARD_SWING_WEAPONS = new Set(["club", "stone-axe", "flail", "sun-mace", "double-axe", "bull-mace"]);
 const FIRE_BREATH_RANGE = PLAYER_BODY_W * 1.5;
 const FIRE_BREATH_H = 20;
 const FIRE_BREATH_TICK_MS = 100;
@@ -483,12 +558,17 @@ const TANK_BUFF_HP_PER_PICK = 75;
 /** A match ends as soon as one side reaches this many round wins. */
 const WINS_TO_END_MATCH = 10;
 /** Charged orb damage = `ORB_DAMAGE_MIN + ORB_DAMAGE_RANGE * chargeCurve` (before power buff). */
-const ORB_DAMAGE_MIN = 6;
-const ORB_DAMAGE_RANGE = 26;
+const ORB_DAMAGE_MIN = 10;
+const ORB_DAMAGE_RANGE = 15;
 /** Charged shots per fighter per round (each projectile counts; triple uses 3). */
-const ORB_AMMO_PER_ROUND = 1;
-const AMMO_RELOAD_IDLE_MS = 5000;
-const AMMO_RELOAD_AMOUNT = 1;
+const ORB_AMMO_PER_ROUND = 5;
+/** Wait after firing an orb before the next one can be charged. */
+const ORB_COOLDOWN_MS = 0;
+function orbOnCooldown(p) {
+  return Date.now() < (p?.orbReadyAt || 0);
+}
+/** All orbs refill this long after the last shot. */
+const AMMO_RELOAD_IDLE_MS = 10000;
 const POWER_BUFF_DAMAGE_MULT = 1.35;
 const CARD_LOADOUT_MAX = 8;
 const FREEZE_HIT_ROOT_MS = 1600;
@@ -499,8 +579,6 @@ const HEAVY_LANDING_RANGE = 96;
 const HEAVY_LANDING_DAMAGE = 8;
 const HEAVY_LANDING_STACK_BONUS = 4;
 const HEAVY_LANDING_UPWARD_VY = -8;
-const HEAVY_LANDING_GRAVITY_MULT = 1.45;
-const HEAVY_LANDING_STACK_GRAVITY_BONUS = 0.12;
 const HEAVY_LANDING_SHAKE_MS = 320;
 const HEAVY_LANDING_SHAKE_AMPLITUDE = 11;
 const SECOND_WIND_HP_THRESHOLD = 0.35;
@@ -762,6 +840,71 @@ function buildPercivalIdleBlit(img) {
 }
 
 /** Staff frames: maroon keyed out, but sprite pixels stay fully opaque. */
+/** Frames that are already transparent skip color keying, even with one stray opaque corner. */
+function transparentCharacterBlit(img) {
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  if (!iw || !ih) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = iw;
+  canvas.height = ih;
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, iw, ih).data;
+  const corners = [0, iw - 1, (ih - 1) * iw, iw * ih - 1];
+  if (corners.filter((i) => d[i * 4 + 3] < 8).length < 3) return null;
+  const bb = globalAlphaBbox(d, iw, ih);
+  if (!bb) return null;
+  return { canvas, cx: bb.minX, cy: bb.minY, cw: bb.maxX - bb.minX + 1, ch: bb.maxY - bb.minY + 1 };
+}
+
+/** Crops a character frame to its main body, dropping stray specks and leftover labels. */
+function buildCharacterBlit(img) {
+  const bl = transparentCharacterBlit(img) || buildPercivalIdleBlit(img);
+  if (!bl) return null;
+  const { cx, cy, cw, ch } = bl;
+  const g = bl.canvas.getContext("2d");
+  const im = g.getImageData(cx, cy, cw, ch);
+  const d = im.data;
+  const label = new Int32Array(cw * ch);
+  const stack = new Int32Array(cw * ch);
+  let best = 0;
+  let bestSize = 0;
+  let next = 0;
+  for (let start = 0; start < cw * ch; start += 1) {
+    if (label[start] || d[start * 4 + 3] <= 28) continue;
+    next += 1;
+    let top = 0;
+    let size = 0;
+    label[start] = next;
+    stack[top++] = start;
+    while (top > 0) {
+      const i = stack[--top];
+      size += 1;
+      const x = i % cw;
+      const y = (i / cw) | 0;
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(ch - 1, y + 1); ny += 1) {
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(cw - 1, x + 1); nx += 1) {
+          const n = ny * cw + nx;
+          if (label[n] || d[n * 4 + 3] <= 28) continue;
+          label[n] = next;
+          stack[top++] = n;
+        }
+      }
+    }
+    if (size > bestSize) {
+      bestSize = size;
+      best = next;
+    }
+  }
+  for (let i = 0; i < cw * ch; i += 1) {
+    if (label[i] !== best) d[i * 4 + 3] = 0;
+  }
+  g.putImageData(im, cx, cy);
+  const bb = globalAlphaBbox(d, cw, ch);
+  return { canvas: bl.canvas, cx: cx + bb.minX, cy: cy + bb.minY, cw: bb.maxX - bb.minX + 1, ch: bb.maxY - bb.minY + 1 };
+}
+
 function buildStaffSlapBlit(img) {
   const k = keyStaffToCanvas(img);
   if (!k) return null;
@@ -794,7 +937,7 @@ function buildFireBurstFrameBlit(img) {
 
 function initPercivalIdleBlit() {
   if (!percivalIdleImage.naturalWidth) return;
-  percivalIdleBlit = buildPercivalIdleBlit(percivalIdleImage);
+  percivalIdleBlit = buildCharacterBlit(percivalIdleImage);
 }
 percivalIdleImage.onload = initPercivalIdleBlit;
 percivalIdleImage.src = PERCIVAL_IDLE_URL;
@@ -802,7 +945,7 @@ if (percivalIdleImage.complete) initPercivalIdleBlit();
 
 function initPercivalHitBlit() {
   if (!percivalHitImage.naturalWidth) return;
-  percivalHitBlit = buildPercivalIdleBlit(percivalHitImage);
+  percivalHitBlit = buildCharacterBlit(percivalHitImage);
 }
 percivalHitImage.onload = initPercivalHitBlit;
 percivalHitImage.src = PERCIVAL_HIT_URL;
@@ -810,7 +953,7 @@ if (percivalHitImage.complete) initPercivalHitBlit();
 
 function initGuy2IdleBlit() {
   if (!guy2IdleImage.naturalWidth) return;
-  guy2IdleBlit = buildPercivalIdleBlit(guy2IdleImage);
+  guy2IdleBlit = buildCharacterBlit(guy2IdleImage);
 }
 guy2IdleImage.onload = initGuy2IdleBlit;
 guy2IdleImage.src = GUY2_IDLE_URL;
@@ -818,7 +961,7 @@ if (guy2IdleImage.complete) initGuy2IdleBlit();
 
 function initGuy2HitBlit() {
   if (!guy2HitImage.naturalWidth) return;
-  guy2HitBlit = buildPercivalIdleBlit(guy2HitImage);
+  guy2HitBlit = buildCharacterBlit(guy2HitImage);
 }
 guy2HitImage.onload = initGuy2HitBlit;
 guy2HitImage.src = GUY2_HIT_URL;
@@ -826,7 +969,7 @@ if (guy2HitImage.complete) initGuy2HitBlit();
 
 function initDragonIdleBlit() {
   if (!dragonIdleImage.naturalWidth) return;
-  dragonIdleBlit = buildPercivalIdleBlit(dragonIdleImage);
+  dragonIdleBlit = buildCharacterBlit(dragonIdleImage);
 }
 dragonIdleImage.onload = initDragonIdleBlit;
 dragonIdleImage.src = DRAGON_IDLE_URL;
@@ -834,7 +977,7 @@ if (dragonIdleImage.complete) initDragonIdleBlit();
 
 function initFunusIdleBlit() {
   if (!funusIdleImage.naturalWidth) return;
-  funusIdleBlit = buildPercivalIdleBlit(funusIdleImage);
+  funusIdleBlit = buildCharacterBlit(funusIdleImage);
 }
 funusIdleImage.onload = initFunusIdleBlit;
 funusIdleImage.src = FUNUS_IDLE_URL;
@@ -881,7 +1024,7 @@ function tryInitGuy2Run() {
   }
   const frames = [];
   for (let i = 0; i < guy2RunImages.length; i += 1) {
-    const b = buildPercivalIdleBlit(guy2RunImages[i]);
+    const b = buildCharacterBlit(guy2RunImages[i]);
     if (!b) return;
     frames.push(b);
   }
@@ -900,7 +1043,7 @@ function tryInitPercivalRun() {
   }
   const frames = [];
   for (let i = 0; i < percivalRunImages.length; i += 1) {
-    const b = buildPercivalIdleBlit(percivalRunImages[i]);
+    const b = buildCharacterBlit(percivalRunImages[i]);
     if (!b) return;
     frames.push(b);
   }
@@ -919,7 +1062,7 @@ function tryInitDragonRun() {
   }
   const frames = [];
   for (let i = 0; i < dragonRunImages.length; i += 1) {
-    const b = buildPercivalIdleBlit(dragonRunImages[i]);
+    const b = buildCharacterBlit(dragonRunImages[i]);
     if (!b) return;
     frames.push(b);
   }
@@ -938,7 +1081,7 @@ function tryInitFunusRun() {
   }
   const frames = [];
   for (let i = 0; i < funusRunImages.length; i += 1) {
-    const b = buildPercivalIdleBlit(funusRunImages[i]);
+    const b = buildCharacterBlit(funusRunImages[i]);
     if (!b) return;
     frames.push(b);
   }
@@ -981,6 +1124,7 @@ function defaultKeyBindings() {
       fire: "",
       groundPound: "",
       teleport: "",
+      suplex: "",
     },
     p1: {
       left: "ArrowLeft",
@@ -992,6 +1136,7 @@ function defaultKeyBindings() {
       fire: "",
       groundPound: "",
       teleport: "",
+      suplex: "",
     },
     online: {
       left: "KeyA",
@@ -1002,6 +1147,7 @@ function defaultKeyBindings() {
       fire: "",
       groundPound: "",
       teleport: "",
+      suplex: "",
     },
   };
 }
@@ -1048,6 +1194,34 @@ function saveKeyBindings() {
   }
 }
 
+/** Player progression, kept on this device. Winning a match against the bot or online earns levels. */
+const PLAYER_LEVEL_STORAGE_KEY = "doubledoof-player-level-v1";
+const LEVELS_PER_MATCH_WIN = 5;
+let playerLevel = 1;
+
+function loadPlayerLevel() {
+  try {
+    const saved = Number(localStorage.getItem(PLAYER_LEVEL_STORAGE_KEY));
+    if (Number.isSafeInteger(saved) && saved > playerLevel) playerLevel = saved;
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+function snakeWeaponUnlocked() {
+  return playerLevel >= AddonCatalog.SNAKE_WEAPON.unlockLevel;
+}
+
+function awardMatchWinLevels() {
+  loadPlayerLevel();
+  playerLevel += LEVELS_PER_MATCH_WIN;
+  try {
+    localStorage.setItem(PLAYER_LEVEL_STORAGE_KEY, String(playerLevel));
+  } catch (_) {
+    /* ignore */
+  }
+}
+
 function bindingCodesFlat() {
   const s = new Set();
   const add = (c) => {
@@ -1063,6 +1237,7 @@ function bindingCodesFlat() {
   add(p0.fire);
   add(p0.groundPound);
   add(p0.teleport);
+  add(p0.suplex);
   add(p1.left);
   add(p1.right);
   add(p1.jump);
@@ -1072,6 +1247,7 @@ function bindingCodesFlat() {
   add(p1.fire);
   add(p1.groundPound);
   add(p1.teleport);
+  add(p1.suplex);
   add(online.left);
   add(online.right);
   add(online.jump);
@@ -1080,6 +1256,7 @@ function bindingCodesFlat() {
   add(online.fire);
   add(online.groundPound);
   add(online.teleport);
+  add(online.suplex);
   return s;
 }
 
@@ -1121,17 +1298,11 @@ function formatKeyLabel(code) {
   return code;
 }
 
-function describeBindings(playerIdx) {
-  if (playerIdx === 0) {
-    const b = keyBindings.p0;
-    return `Move <kbd>${formatKeyLabel(b.left)}</kbd> / <kbd>${formatKeyLabel(b.right)}</kbd>, jump <kbd>${formatKeyLabel(b.jump)}</kbd>, melee <kbd>${formatKeyLabel(b.melee)}</kbd>, charge <kbd>${formatKeyLabel(b.charge)}</kbd>`;
-  }
-  const b = keyBindings.p1;
+function describeBindings(playerIdx, b = defaultBindingsForPlayer(playerIdx)) {
   return `Move <kbd>${formatKeyLabel(b.left)}</kbd> / <kbd>${formatKeyLabel(b.right)}</kbd>, jump <kbd>${formatKeyLabel(b.jump)}</kbd>, melee <kbd>${formatKeyLabel(b.melee)}</kbd>, charge <kbd>${formatKeyLabel(b.charge)}</kbd>`;
 }
 
-function describeOnlineBindings() {
-  const b = keyBindings.online;
+function describeOnlineBindings(b = defaultKeyBindings().online) {
   return `Move <kbd>${formatKeyLabel(b.left)}</kbd> / <kbd>${formatKeyLabel(b.right)}</kbd>, jump <kbd>${formatKeyLabel(b.jump)}</kbd>, melee <kbd>${formatKeyLabel(b.melee)}</kbd>, orb <kbd>${formatKeyLabel(b.orb)}</kbd>`;
 }
 
@@ -1162,30 +1333,78 @@ function teardownRemapWizard() {
   window.removeEventListener("keydown", onRemapKeydown, true);
 }
 
+const REMAP_FIELDS = ["left", "right", "jump", "melee", "charge"];
+
+/** Only Player 2 in local multiplayer must avoid keys, since Player 1 picks first. */
 function collectOtherPlayerCodes(target) {
-  if (target === "online") return new Set();
-  const used = new Set();
-  const add = (c) => {
-    if (typeof c === "string" && c.length) used.add(c);
-  };
-  if (target === "p0") {
-    const o = keyBindings.p1;
-    add(o.left);
-    add(o.right);
-    add(o.jump);
-    add(o.melee);
-    add(o.charge);
-    add(o.attack);
-  } else if (target === "p1") {
-    const o = keyBindings.p0;
-    add(o.left);
-    add(o.right);
-    add(o.jump);
-    add(o.melee);
-    add(o.charge);
-    add(o.attack);
+  if (target !== "p1" || mode !== "multi") return new Set();
+  return new Set(REMAP_FIELDS.map((f) => keyBindings.p0[f]).filter(Boolean));
+}
+
+/** Default layout for a player. Player 2 falls back to free keys if Player 1 took any defaults. */
+function defaultBindingsForPlayer(playerIdx) {
+  const d = defaultKeyBindings();
+  if (playerIdx === 0) return { ...d.p0 };
+  const used = collectOtherPlayerCodes("p1");
+  const layouts = [
+    d.p1,
+    d.p0,
+    { left: "KeyJ", right: "KeyL", jump: "KeyI", melee: "KeyH", charge: "KeyK" },
+  ];
+  const layout = layouts.find((l) => REMAP_FIELDS.every((f) => !used.has(l[f]))) || d.p1;
+  const next = { ...d.p1 };
+  for (const f of REMAP_FIELDS) next[f] = layout[f];
+  next.attack = next.charge;
+  return next;
+}
+
+const CUSTOM_BINDINGS_STORAGE_KEY = "doubledoof-custom-bindings-v1";
+let customBindings = {};
+
+function remapFieldsFor(target) {
+  return (target === "online" ? wizardFieldsOnline() : wizardFieldsForPlayer()).map((f) => f.id);
+}
+
+function rememberCustomBindings(target) {
+  customBindings[target] = Object.fromEntries(remapFieldsFor(target).map((f) => [f, keyBindings[target][f]]));
+  try {
+    localStorage.setItem(CUSTOM_BINDINGS_STORAGE_KEY, JSON.stringify(customBindings));
+  } catch (_) {
+    /* ignore */
   }
-  return used;
+}
+
+/** The player's last custom layout, unless it is the default or clashes with Player 1. */
+function savedCustomBindings(target) {
+  let layout = customBindings[target];
+  if (!layout) {
+    try {
+      layout = JSON.parse(localStorage.getItem(CUSTOM_BINDINGS_STORAGE_KEY) || "{}")?.[target];
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  layout = layout || keyBindings[target];
+  const fields = remapFieldsFor(target);
+  const codes = fields.map((f) => layout[f]);
+  const taken = collectOtherPlayerCodes(target);
+  if (codes.some((c) => typeof c !== "string" || !c || taken.has(c)) || new Set(codes).size !== codes.length) return null;
+  const def = target === "online" ? defaultKeyBindings().online : defaultBindingsForPlayer(target === "p0" ? 0 : 1);
+  if (fields.every((f) => layout[f] === def[f])) return null;
+  return Object.fromEntries(fields.map((f) => [f, layout[f]]));
+}
+
+function addSavedBindingsOption(target, summary) {
+  const saved = savedCustomBindings(target);
+  if (!saved) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.dataset.action = `bind_saved_${target}`;
+  btn.textContent = "Use my saved keys";
+  arcadeActionsEl.prepend(btn);
+  if (arcadeExtraEl) {
+    arcadeExtraEl.innerHTML = `<p class="arcade-bind-summary">Saved: ${summary(saved)}</p><p class="arcade-bind-summary">Default: ${summary()}</p>`;
+  }
 }
 
 function showRemapPrompt() {
@@ -1217,11 +1436,12 @@ function onRemapKeydown(e) {
     "ContextMenu",
     "CapsLock",
   ]);
-  if (blocked.has(e.code)) return;
+  if (!e.code || blocked.has(e.code)) return;
   const field = remapState.fields[remapState.i];
-  const used = new Set([...Object.values(remapState.temp), ...collectOtherPlayerCodes(remapState.target)]);
-  if (used.has(e.code)) {
-    arcadeExtraEl.innerHTML = `<p class="bind-hint">That key is already used</p><p><strong>${field.label}</strong></p><p class="bind-muted">Try a different key · Esc to cancel</p>`;
+  const takenByP1 = collectOtherPlayerCodes(remapState.target).has(e.code);
+  if (takenByP1 || Object.values(remapState.temp).includes(e.code)) {
+    const reason = takenByP1 ? "Player 1 is using that key" : "That key is already used";
+    arcadeExtraEl.innerHTML = `<p class="bind-hint">${reason}</p><p><strong>${field.label}</strong></p><p class="bind-muted">Try a different key · Esc to cancel</p>`;
     return;
   }
   remapState.temp[field.id] = e.code;
@@ -1246,11 +1466,12 @@ function commitRemap() {
     next.attack = next.charge;
     keyBindings.p1 = next;
   }
+  rememberCustomBindings(t);
   saveKeyBindings();
   teardownRemapWizard();
   clearArcadeExtra();
   if (t === "online") {
-    setupSocket();
+    enterOnlineFromSetup();
     return;
   }
   if (t === "p0") {
@@ -1298,9 +1519,7 @@ function startRemapWizardOnline() {
 }
 
 function resetPlayerBindingsDefault(playerIdx) {
-  const d = defaultKeyBindings();
-  if (playerIdx === 0) keyBindings.p0 = { ...d.p0 };
-  else keyBindings.p1 = { ...d.p1 };
+  keyBindings[playerIdx === 0 ? "p0" : "p1"] = defaultBindingsForPlayer(playerIdx);
   saveKeyBindings();
 }
 
@@ -1371,6 +1590,7 @@ function renderControlChoiceScreen(playerIdx) {
     keep.dataset.action = playerIdx === 0 ? "bind0_keep" : "bind1_keep";
     keep.textContent = "Keep default";
     arcadeActionsEl.appendChild(keep);
+    addSavedBindingsOption(`p${playerIdx}`, (b) => describeBindings(playerIdx, b));
 
     const map = document.createElement("button");
     map.type = "button";
@@ -1403,6 +1623,7 @@ function renderOnlineControlChoice() {
   keep.dataset.action = "online_bind_keep";
   keep.textContent = "Keep default";
   arcadeActionsEl.appendChild(keep);
+  addSavedBindingsOption("online", (b) => describeOnlineBindings(b));
 
   const map = document.createElement("button");
   map.type = "button";
@@ -1423,8 +1644,12 @@ function playerLabelForSetup(playerIdx) {
 }
 
 function characterPowerText(opt) {
+  if (opt.id === AddonCatalog.SNAKE_FIGHTER.id) {
+    const lock = opt.enabled ? "" : `Unlocks at Level ${AddonCatalog.SNAKE_FIGHTER.unlockLevel}. `;
+    return `${lock}Cobra fighter who starts every match with two abilities. Uses the sword, staff, or Snake weapon.`;
+  }
   if (opt.id === "knight") {
-    return "Balanced fighter. Sword is a fast 7-damage swing. Staff hits for 20, knocks harder, and recovers slower. Comeback cards add the special powers.";
+    return "Balanced fighter. Sword is a fast 8-damage swing. Staff hits for 15, knocks harder, and recovers slower. Comeback cards add the special powers.";
   }
   if (opt.id === "dragon") {
     return "Fire-aligned fighter with the same sword and staff. After a loss, Fire Breath is offered more often, and only Dragon can take it: hold to breathe flame that damages and slows.";
@@ -1436,6 +1661,7 @@ function characterPowerText(opt) {
   const row = (addonLive?.playable || []).find((entry) => entry.id === opt.id);
   const kit = (row?.weapons || [])
     .map((weapon) => {
+      if (weapon.id === "bow") return `${weapon.name}: ${bowStatsText(weapon)}`;
       const reach = weapon.rangeScale && weapon.rangeScale !== 1 ? `, ${Number(weapon.rangeScale).toFixed(2)}× reach` : "";
       const cooldown = weapon.cooldownMs ? `, ${weapon.cooldownMs}ms cooldown` : "";
       return `${weapon.name}: ${weapon.damage} damage${cooldown}${reach}`;
@@ -1459,7 +1685,7 @@ function paintCoreCharacterPreview(canvas, characterId) {
   const bl = coreCharacterBlit(characterId);
   if (!bl) return false;
   const pad = 4;
-  const s = Math.min((canvas.width - pad * 2) / bl.cw, (canvas.height - pad * 2) / bl.ch);
+  const s = Math.min((canvas.width - pad * 2) / bl.cw, (canvas.height - pad * 2) / bl.ch) * (fighterDrawH(characterId) / PLAYER_DRAW_H);
   const dw = bl.cw * s;
   const dh = bl.ch * s;
   g.drawImage(
@@ -1473,6 +1699,26 @@ function paintCoreCharacterPreview(canvas, characterId) {
     dw,
     dh
   );
+  return true;
+}
+
+/** Draws the in-game sword or staff diagonally, tip toward the top right. */
+function paintCoreWeaponPreview(canvas, weaponId) {
+  const bl = weaponId === "staff" ? staffSlap?.frames?.[0] : meleeSwordBlit;
+  if (!bl) return false;
+  const g = canvas.getContext("2d");
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.imageSmoothingEnabled = false;
+  // Both sprites point left. A 45 degree tilt needs (w + h) / sqrt(2) of width.
+  const length = (canvas.width * (weaponId === "staff" ? 0.86 : 0.72) * Math.SQRT2) / (bl.cw + bl.ch);
+  g.save();
+  g.translate(canvas.width / 2, canvas.height / 2);
+  g.scale(-1, 1);
+  g.rotate(Math.PI / 4);
+  const w = bl.cw * length;
+  const h = bl.ch * length;
+  g.drawImage(bl.canvas, bl.cx, bl.cy, bl.cw, bl.ch, -w / 2, -h / 2, w, h);
+  g.restore();
   return true;
 }
 
@@ -1496,10 +1742,27 @@ function appendLoadoutPreview(preview, opt, isCharacter, index) {
       return;
     }
   }
+  if (!isCharacter && (opt.id === "sword" || opt.id === "staff")) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 192;
+    canvas.height = 224;
+    canvas.className = "char-tile-canvas";
+    if (paintCoreWeaponPreview(canvas, opt.id)) {
+      preview.appendChild(canvas);
+      return;
+    }
+    // The art may still be loading; swap it in once it arrives.
+    const images = opt.id === "staff" ? staffSlapImages : [meleeSwordImage];
+    const retry = () => {
+      if (canvas.isConnected || !paintCoreWeaponPreview(canvas, opt.id)) return;
+      preview.replaceChildren(canvas);
+    };
+    for (const img of images) if (!img.complete) img.addEventListener("load", retry, { once: true });
+  }
   if (!isCharacter && opt.id !== "sword" && opt.id !== "staff" && window.Fighters) {
     const canvas = document.createElement("canvas");
     canvas.width = 96;
-    canvas.height = 48;
+    canvas.height = 112;
     canvas.className = "char-tile-canvas";
     Fighters.paintWeaponPreview(canvas, opt.id, opt.theme || "forest");
     preview.appendChild(canvas);
@@ -1672,6 +1935,7 @@ function buildSwipePicker(cfg) {
     if (distance < 0.5) {
       scroller.scrollLeft = to;
       paint();
+      scroller.dispatchEvent(new Event("scroll"));
       return;
     }
     // Duration shortens with higher flick speed (Core Animation feel).
@@ -1695,6 +1959,8 @@ function buildSwipePicker(cfg) {
     };
     paint();
     animFrame = requestAnimationFrame(step);
+    // Listeners that copy the selection must update before the first scroll event.
+    scroller.dispatchEvent(new Event("scroll"));
   };
 
   const goTo = (index, smooth = true) => {
@@ -1911,6 +2177,8 @@ function buildSwipePicker(cfg) {
 }
 
 function renderLoadoutSelectScreen(kind, playerIdx) {
+  // Picks up levels earned in another tab.
+  loadPlayerLevel();
   const isCharacter = kind === "character";
   const loadout = activeLoadoutForPlayer(playerIdx);
   const options = isCharacter ? currentCharacterOptions() : weaponsForCharacter(loadout.character);
@@ -1933,7 +2201,7 @@ function renderLoadoutSelectScreen(kind, playerIdx) {
     selectedId: loadout[selectedKey],
     ariaLabel: isCharacter ? "Characters, swipe sideways" : "Weapons, swipe sideways",
     chooseAction: action,
-    chooseLabel: (opt) => `Choose ${opt.label || opt.id}`,
+    chooseLabel: (opt) => (opt.lockedText || `Choose ${opt.label || opt.id}`),
     buildSlide(opt, i) {
       const body = document.createElement("div");
       body.className = "swipe-picker-slide-body";
@@ -1957,7 +2225,11 @@ function renderLoadoutSelectScreen(kind, playerIdx) {
         const desc = document.createElement("span");
         desc.className = "char-slide-desc";
         const stats = weaponStatsForId(opt.id);
-        desc.textContent = stats
+        desc.textContent = stats?.id === "bow"
+          ? bowStatsText(stats)
+          : stats?.id === "snake"
+          ? `${opt.enabled ? "" : `Unlocks at Level ${AddonCatalog.SNAKE_WEAPON.unlockLevel}. `}${stats.bonusOverOpponent} more damage than your opponent's weapon, +${AddonCatalog.SNAKE_WEAPON.bonusHp} max health, ${stats.cooldownMs}ms cooldown, ${stats.rangeScale.toFixed(2)}× reach`
+          : stats
           ? `${stats.damage} damage` +
             (stats.cooldownMs ? `, ${stats.cooldownMs}ms cooldown` : "") +
             (stats.rangeScale && stats.rangeScale !== 1 ? `, ${Number(stats.rangeScale).toFixed(2)}× reach` : "")
@@ -1982,7 +2254,9 @@ function renderLoadoutSelectScreen(kind, playerIdx) {
   arcadeActionsEl.appendChild(picker.root);
 
   if (arcadeExtraEl) {
-    arcadeExtraEl.innerHTML = `<p class="arcade-bind-summary">${label}: ${escapeHtml(loadout.character)} + ${escapeHtml(loadout.weapon)}</p>`;
+    const charName = currentCharacterOptions().find((o) => o.id === loadout.character)?.label || loadout.character;
+    const weaponName = weaponsForCharacter(loadout.character).find((o) => o.id === loadout.weapon)?.label || loadout.weapon;
+    arcadeExtraEl.innerHTML = `<p class="arcade-bind-summary">${label}: ${escapeHtml(charName)} + ${escapeHtml(weaponName)}</p>`;
   }
   overlayEl.classList.remove("hidden");
 }
@@ -1991,7 +2265,124 @@ function nextStepAfterCharacter(playerIdx) {
   return `weapon_p${playerIdx + 1}`;
 }
 
-function nextStepAfterWeapon(playerIdx) {
+/** Abilities that need their own key. */
+const ABILITY_KEY_BINDS = {
+  fireBreath: (...args) => startFireBreathKeyBind(...args),
+  groundPound: (...args) => startGroundPoundKeyBind(...args),
+  teleport: (...args) => startTeleportKeyBind(...args),
+  suplex: (...args) => startTeleportKeyBind(...args, "suplex"),
+};
+
+function startingAbilityOptions(loadout) {
+  return BUFF_POOL.filter((id) => AddonCatalog.buffAvailable(id, null, loadout.character === "dragon", loadout.weapon));
+}
+
+function startingAbilitiesFor(loadout) {
+  const pool = startingAbilityOptions(loadout);
+  return (loadout.abilities || []).filter((id) => pool.includes(id)).slice(0, AddonCatalog.startingAbilitySlots(loadout.character));
+}
+
+/** Three random offers, kept for the rest of this setup so going back doesn't reroll them. */
+function startingAbilityOffers(loadout) {
+  const pool = startingAbilityOptions(loadout);
+  const weapon = loadout.weapon;
+  const stale = !loadout.offers || loadout.offersForWeapon !== weapon || !loadout.offers.every((id) => pool.includes(id));
+  if (stale) {
+    loadout.offers = AddonCatalog.includeWeaponBuff(shuffleInPlace([...pool]).slice(0, 3), pool, weapon);
+    loadout.offersForWeapon = weapon;
+    loadout.secondOffers = null;
+  }
+  if (!loadout.pickingSecond) return loadout.offers;
+  const first = loadout.abilities[0];
+  if (!loadout.secondOffers || loadout.secondOffersFor !== first) {
+    const rest = pool.filter((id) => id !== first);
+    // Prefer abilities that weren't in the first set.
+    const fresh = shuffleInPlace(rest.filter((id) => !loadout.offers.includes(id)));
+    const picked = [...fresh, ...rest.filter((id) => loadout.offers.includes(id))].slice(0, 3);
+    loadout.secondOffers = AddonCatalog.includeWeaponBuff(picked, rest, weapon);
+    loadout.secondOffersFor = first;
+  }
+  return loadout.secondOffers;
+}
+
+function clearStartingAbilityOffers() {
+  for (const loadout of [...selectedLoadouts, selectedOnlineLoadout]) {
+    loadout.offers = null;
+    loadout.abilities = [];
+    loadout.pickingSecond = false;
+  }
+}
+
+function renderStartingAbilityScreen(playerIdx) {
+  const loadout = activeLoadoutForPlayer(playerIdx);
+  stepLabelEl.textContent = `Pick ability · ${playerLabelForSetup(playerIdx)}`;
+  const slots = AddonCatalog.startingAbilitySlots(loadout.character);
+  const second = !!loadout.pickingSecond;
+  const botNote = mode === "single" ? " If you take one, the bot gets a random one too." : "";
+  arcadeTitleEl.textContent = slots > 1 ? `Pick Ability ${second ? 2 : 1} of ${slots}` : "Pick a Starting Ability";
+  arcadeTextEl.textContent = second
+    ? `You have ${BUFF_DEFS[loadout.abilities[0]].name}. Pick one more.`
+    : slots > 1
+    ? `The Snake starts the match with two abilities.${botNote}`
+    : `Start the match with one ability.${botNote}`;
+  arcadeCardEl?.classList.add("arcade-card--wide");
+  arcadeActionsEl.innerHTML = "";
+
+  const root = document.createElement("div");
+  root.className = "ability-picker";
+  const grid = document.createElement("div");
+  grid.className = "ability-grid";
+  const footer = document.createElement("div");
+  footer.className = "ability-footer";
+
+  const makeButton = (text, action) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = text;
+    btn.dataset.action = action;
+    btn.dataset.playerIdx = String(playerIdx);
+    return btn;
+  };
+  const back = makeButton("Back", "loadout_back");
+  back.dataset.kind = "ability";
+  const skip = makeButton(second ? "Just one" : "No ability", "select_ability");
+  skip.dataset.optionId = "";
+
+  for (const id of startingAbilityOffers(loadout)) {
+    const def = BUFF_DEFS[id];
+    const tile = makeButton("", "select_ability");
+    tile.className = "ability-tile";
+    tile.dataset.optionId = id;
+    for (const [cls, text] of [["ability-icon", def.icon], ["ability-name", def.name], ["ability-desc", def.desc]]) {
+      const part = document.createElement("span");
+      part.className = cls;
+      part.textContent = text;
+      tile.appendChild(part);
+    }
+    grid.appendChild(tile);
+  }
+  footer.append(back, skip);
+  root.append(grid, footer);
+  arcadeActionsEl.appendChild(root);
+  overlayEl.classList.remove("hidden");
+}
+
+/** Asks for a key when the starting ability needs one, then continues. */
+function bindStartingAbilityKey(idx, abilities, online, onDone) {
+  const [ability, ...rest] = abilities.filter((id) => ABILITY_KEY_BINDS[id]);
+  if (!ability || touchState.enabled) {
+    onDone();
+    return;
+  }
+  ABILITY_KEY_BINDS[ability](idx, online, () => bindStartingAbilityKey(idx, rest, online, onDone));
+  if (!online && mode === "multi") stepLabelEl.textContent = playerLabelForSetup(idx);
+}
+
+function enterOnlineFromSetup() {
+  bindStartingAbilityKey(0, startingAbilitiesFor(selectedOnlineLoadout), true, setupSocket);
+}
+
+function nextStepAfterAbility(playerIdx) {
   if (mode === "multi" && playerIdx === 0) return "character_p2";
   if (mode === "online") return "controls_online";
   return "controls_p1";
@@ -2013,6 +2404,10 @@ function selectedWeaponForPlayer(idx, p = null) {
   return selectedLoadouts[idx]?.weapon || "sword";
 }
 
+function bowStatsText(stats) {
+  return `${stats.damage}–${AddonCatalog.BOW_MAX_DAMAGE} damage, ${stats.cooldownMs}ms cooldown, hold attack up to 5s to charge, shoots across the map`;
+}
+
 function weaponStatsForId(id) {
   const addonWeapon = window.AddonCatalog && AddonCatalog.weaponStatsForAddon(id);
   if (addonWeapon) return addonWeapon;
@@ -2029,7 +2424,7 @@ function weaponStatsForId(id) {
   }
   return {
     id: "sword",
-    damage: 7,
+    damage: 8,
     knockback: MELEE_KNOCKBACK_VX,
     cooldownMs: SWORD_COOLDOWN_MS,
     swingDurationMs: SWING_DURATION_MS,
@@ -2042,7 +2437,10 @@ function onlineInputPayload(action, controls) {
   const payload = {
     controls,
     weapon: selectedOnlineLoadout.weapon || "sword",
+    playerLevel,
     character: selectedOnlineLoadout.character || "knight",
+    startingAbility: startingAbilitiesFor(selectedOnlineLoadout)[0] || null,
+    startingAbilities: startingAbilitiesFor(selectedOnlineLoadout),
   };
   if (action) payload.action = action;
   return payload;
@@ -2057,19 +2455,20 @@ function isDragonCharacterForPlayer(idx, p = null) {
   return (selectedLoadouts[idx]?.character || "knight") === "dragon";
 }
 
+/** The bot never presses the Fire Breath, Ground Pound, or Teleport keys. */
+function botCanUseBuff(id) {
+  return !["fireBreath", "groundPound", "teleport"].includes(id);
+}
+
 function sanitizeBuffTripletForPlayer(triplet, loserIdx) {
   if (!Array.isArray(triplet)) return triplet;
-  if (isDragonCharacterForPlayer(loserIdx)) return [...triplet];
-  const out = [...triplet];
-  const fallbackPool = BUFF_POOL.filter((id) => id !== "fireBreath");
-  for (let i = 0; i < out.length; i += 1) {
-    if (out[i] !== "fireBreath") continue;
-    const used = new Set(out);
-    used.delete("fireBreath");
-    const choices = fallbackPool.filter((id) => !used.has(id));
-    out[i] = choices.length ? choices[Math.floor(Math.random() * choices.length)] : "tank";
-  }
-  return out;
+  const botPicking = mode === "single" && loserIdx === 1;
+  const pool = botPicking ? BUFF_POOL.filter(botCanUseBuff) : BUFF_POOL;
+  // "fireBreath" is always replaced when the fighter is treated as a non-dragon.
+  const offered = botPicking ? triplet.map((id) => (botCanUseBuff(id) ? id : "fireBreath")) : triplet;
+  const dragon = !botPicking && isDragonCharacterForPlayer(loserIdx);
+  const weapon = hasBow(loserIdx) ? "bow" : selectedWeaponForPlayer(loserIdx, localState.players[loserIdx]);
+  return AddonCatalog.replaceUnavailableBuffs(offered, pool, localState.players[loserIdx], dragon, weapon, (id) => buffPickWeight(id, { dragonLoser: dragon }));
 }
 
 /** Distinct level layouts; `getLevelForRound` cycles (first-to-5 match length is independent). */
@@ -2228,6 +2627,73 @@ const LEVELS = [
       { x: 560, y: 335, w: 155, h: 14 },
     ],
   },
+  {
+    name: "Twin Spires",
+    bg: "night",
+    ground: "#314868",
+    platforms: [
+      { x: 70, y: 355, w: 155, h: 14 },
+      { x: 815, y: 355, w: 155, h: 14 },
+      { x: 290, y: 475, w: 165, h: 14 },
+      { x: 585, y: 475, w: 165, h: 14 },
+    ],
+  },
+  {
+    name: "Broken Bridge",
+    bg: "dusk",
+    ground: "#534860",
+    platforms: [
+      { x: 50, y: 455, w: 230, h: 14 },
+      { x: 760, y: 455, w: 230, h: 14 },
+      { x: 390, y: 335, w: 250, h: 14 },
+      { x: 420, y: 505, w: 190, h: 14 },
+    ],
+  },
+  {
+    name: "Sky Steps",
+    bg: "aurora",
+    ground: "#345868",
+    platforms: [
+      { x: 80, y: 490, w: 155, h: 14 },
+      { x: 270, y: 430, w: 155, h: 14 },
+      { x: 460, y: 370, w: 155, h: 14 },
+      { x: 690, y: 310, w: 190, h: 14 },
+    ],
+  },
+  {
+    name: "Low Canopy",
+    bg: "sunny",
+    ground: "#4e8a62",
+    platforms: [
+      { x: 60, y: 500, w: 145, h: 14 },
+      { x: 245, y: 455, w: 145, h: 14 },
+      { x: 445, y: 500, w: 145, h: 14 },
+      { x: 645, y: 455, w: 145, h: 14 },
+      { x: 840, y: 500, w: 135, h: 14 },
+    ],
+  },
+  {
+    name: "Watchtower",
+    bg: "storm",
+    ground: "#3a4e5c",
+    platforms: [
+      { x: 110, y: 500, w: 175, h: 14 },
+      { x: 755, y: 500, w: 175, h: 14 },
+      { x: 425, y: 420, w: 190, h: 14 },
+      { x: 450, y: 300, w: 140, h: 14 },
+    ],
+  },
+  {
+    name: "Split Falls",
+    bg: "waterfall",
+    ground: "#4e7a62",
+    platforms: [
+      { x: 90, y: 380, w: 165, h: 14 },
+      { x: 330, y: 470, w: 155, h: 14 },
+      { x: 555, y: 400, w: 175, h: 14 },
+      { x: 800, y: 500, w: 155, h: 14 },
+    ],
+  },
 ];
 
 function getLevelForRound(round) {
@@ -2254,7 +2720,7 @@ function platformsForRound(basePlatforms, round) {
   for (let i = 0; i < count; i += 1) {
     const size = basePlatforms[i];
     const slot = basePlatforms[(i + shift) % count];
-    out.push({ x: slot.x, y: slot.y, w: size.w, h: size.h });
+    out.push({ x: Math.min(slot.x, VIEW_W - size.w), y: slot.y, w: size.w, h: size.h });
   }
   return out;
 }
@@ -2300,10 +2766,19 @@ function currentCharacterOptions() {
     body: entry.body,
     color: entry.color,
   }));
-  return [...CORE_CHARACTER_OPTIONS, ...extra];
+  const { id, name, body, color, unlockLevel } = AddonCatalog.SNAKE_FIGHTER;
+  const enabled = playerLevel >= unlockLevel;
+  return [...CORE_CHARACTER_OPTIONS, ...extra, { id, label: name, body, color, enabled, lockedText: enabled ? "" : `🔒 Level ${unlockLevel}` }];
 }
 
 function weaponsForCharacter(characterId) {
+  const { id, name, unlockLevel } = AddonCatalog.SNAKE_WEAPON;
+  const enabled = snakeWeaponUnlocked();
+  const snake = { id, label: name, enabled, lockedText: enabled ? "" : `🔒 Level ${unlockLevel}` };
+  return [...baseWeaponsForCharacter(characterId), snake];
+}
+
+function baseWeaponsForCharacter(characterId) {
   if (!characterId || !String(characterId).includes(":")) return CORE_WEAPON_OPTIONS;
   const row = (addonLive?.playable || []).find((entry) => entry.id === characterId);
   if (!row) return CORE_WEAPON_OPTIONS;
@@ -2375,10 +2850,50 @@ function startLocalRoundCountdown(durationMs = ROUND_INTERMISSION_MS) {
   roundLockUntil = roundIntermissionStartAt + durationMs;
 }
 
+/** Gives each fighter their starting ability. Returns the one the bot received, if any. */
+function grantLocalStartingAbilities() {
+  const first = startingAbilitiesFor(selectedLoadouts[0]);
+  let second = startingAbilitiesFor(selectedLoadouts[1]);
+  if (mode === "single") {
+    const pool = startingAbilityOptions({ weapon: selectedLoadouts[1].weapon }).filter(botCanUseBuff);
+    second = first.length ? [pool[Math.floor(Math.random() * pool.length)]] : [];
+  }
+  [first, second].forEach((ids, idx) => {
+    const p = localState.players[idx];
+    p.weaponHp = AddonCatalog.weaponBonusHp(selectedLoadouts[idx].weapon);
+    healPlayerToCap(p);
+    if (!ids.length) return;
+    for (const id of ids) applyOrUpgradeBuffToPlayer(p, idx, id);
+    healPlayerToCap(p);
+    p.orbAmmo = playerAmmoMax(p);
+  });
+  return mode === "single" ? second[0] || null : null;
+}
+
 function launchLocalRoundFromSetup() {
-  hideArcadeOverlay();
-  startLocalRoundCountdown();
-  showBanner(`${mode === "single" ? "Single Player" : "Local Multiplayer"} started`);
+  // The bot shouldn't inherit a Snake left over from a Local match.
+  if (mode === "single" && selectedLoadouts[1].character === AddonCatalog.SNAKE_FIGHTER.id) selectedLoadouts[1].character = "knight";
+  if (mode === "single" && selectedLoadouts[1].weapon === "snake") {
+    selectedLoadouts[1].weapon = baseWeaponsForCharacter(selectedLoadouts[1].character)[0].id;
+  }
+  clearCombatBuffsFromPlayers();
+  syncRedThousandHpAfterLocalReset();
+  localState.players.forEach((p) => {
+    ensurePlayerCardLoadout(p);
+    healPlayerToCap(p);
+    p.orbAmmo = playerAmmoMax(p);
+  });
+  const botAbility = grantLocalStartingAbilities();
+  const begin = () => {
+    hideArcadeOverlay();
+    startLocalRoundCountdown();
+    if (botAbility) showBanner(`Bot starts with ${BUFF_DEFS[botAbility].name}`, 2500);
+    else showBanner(`${mode === "single" ? "Single Player" : "Local Multiplayer"} started`);
+  };
+  bindStartingAbilityKey(0, startingAbilitiesFor(selectedLoadouts[0]), false, () => {
+    if (mode === "multi") bindStartingAbilityKey(1, startingAbilitiesFor(selectedLoadouts[1]), false, begin);
+    else begin();
+  });
 }
 /** Smoothed x for walk animation (online); snaps to `p.x` offline. */
 const playerPrevRenderX = [220, 760];
@@ -2508,12 +3023,18 @@ function createTouchPad() {
     attack: false,
     orb: false,
     fire: false,
+    pound: false,
+    warp: false,
+    suplex: false,
+    prevSuplex: false,
     prevLeft: false,
     prevRight: false,
     prevJump: false,
     prevAttack: false,
     prevOrb: false,
     prevFire: false,
+    prevPound: false,
+    prevWarp: false,
   };
 }
 /** Pad 0 = Blue / online local; pad 1 = Red (local multi only). */
@@ -2534,6 +3055,9 @@ function snapshotTouchPad(pad) {
   pad.prevAttack = pad.attack;
   pad.prevOrb = pad.orb;
   pad.prevFire = pad.fire;
+  pad.prevPound = pad.pound;
+  pad.prevWarp = pad.warp;
+  pad.prevSuplex = pad.suplex;
 }
 
 function clearTouchPad(pad) {
@@ -2543,6 +3067,9 @@ function clearTouchPad(pad) {
   pad.attack = false;
   pad.orb = false;
   pad.fire = false;
+  pad.pound = false;
+  pad.warp = false;
+  pad.suplex = false;
   snapshotTouchPad(pad);
 }
 
@@ -2581,6 +3108,32 @@ function onlineControlsFromInput() {
   };
 }
 
+let touchFitKey = "";
+/** Shrinks a column of touch buttons when extra ability buttons would push it off screen. */
+function fitTouchButtons() {
+  const wrap = touchOverlayEl.closest(".game-wrap") || touchOverlayEl;
+  const clusters = [...touchOverlayEl.querySelectorAll(".touch-p0-actions, .touch-p1-actions")];
+  const shown = clusters.map((c) => [...c.querySelectorAll(".touch-btn:not(.hidden)")]);
+  // clientHeight ignores the CSS rotation used on upright phones.
+  const avail = wrap.clientHeight;
+  const key = `${avail}|${mode}|${shown.map((list) => list.length).join()}`;
+  if (key === touchFitKey) return;
+  touchFitKey = key;
+  clusters.forEach((cluster, i) => {
+    cluster.classList.remove("touch-cluster--fit");
+    const list = shown[i];
+    const style = getComputedStyle(cluster);
+    if (!list.length || style.display !== "flex" || style.flexDirection !== "column" || !avail) return;
+    const limit = avail - 12;
+    if (cluster.offsetHeight <= limit) return;
+    const gap = 5;
+    const label = cluster.querySelector(".touch-pad-label");
+    const used = gap * (list.length - 1) + (label ? label.offsetHeight + gap + 2 : 0);
+    cluster.style.setProperty("--touch-fit-h", `${Math.floor((limit - used) / list.length)}px`);
+    cluster.classList.add("touch-cluster--fit");
+  });
+}
+
 function refreshTouchOverlayVisibility() {
   if (!touchOverlayEl) return;
   const visible =
@@ -2597,6 +3150,36 @@ function refreshTouchOverlayVisibility() {
   const p1 = localState.players[1];
   if (fire0) fire0.classList.toggle("hidden", !visible || !p0?.fireBreath);
   if (fire1) fire1.classList.toggle("hidden", !dual || !p1?.fireBreath);
+  touchOverlayEl.querySelectorAll('[data-touch-action="pound"], [data-touch-action="warp"]').forEach((btn) => {
+    const second = btn.getAttribute("data-touch-player") === "1";
+    const p = second ? p1 : p0;
+    const pound = btn.getAttribute("data-touch-action") === "pound";
+    const owned = pound ? p?.groundPound : p?.teleport;
+    btn.classList.toggle("hidden", !(second ? dual : visible) || !owned);
+    if (!owned) return;
+    const uses = (pound ? p.groundPoundUsesLeft : p.teleportUsesLeft) || 0;
+    const label = `${pound ? "Pound" : "Warp"} ${uses}`;
+    if (btn.textContent !== label) btn.textContent = label;
+  });
+  touchOverlayEl.querySelectorAll('[data-touch-action="suplex"]').forEach((btn) => {
+    const second = btn.getAttribute("data-touch-player") === "1";
+    const p = second ? p1 : p0;
+    btn.classList.toggle("hidden", !(second ? dual : visible) || !p?.suplex);
+    if (!p?.suplex) return;
+    const wait = (p.suplexReadyAt || 0) - Date.now();
+    const label = wait > 0 ? `Suplex ${Math.ceil(wait / 1000)}` : "Suplex";
+    if (btn.textContent !== label) btn.textContent = label;
+  });
+  if (visible) {
+    touchOverlayEl.querySelectorAll('[data-touch-action="attack"]').forEach((btn) => {
+      const idx = mode === "online" ? playerIndex : Number(btn.getAttribute("data-touch-player") || "0");
+      const label = hasBow(idx) ? "Shoot" : "Melee";
+      if (btn.textContent !== label) btn.textContent = label;
+    });
+    fitTouchButtons();
+  } else {
+    touchFitKey = "";
+  }
 }
 
 function showBanner(text, durationMs = 1200) {
@@ -2663,21 +3246,75 @@ function renderOnlineLobby() {
     }
     extra += `</ul></div>`;
   }
-  if (arcadeExtraEl) arcadeExtraEl.innerHTML = extra;
+  if (arcadeExtraEl) {
+    // Keep a half-typed join code when the lobby refreshes.
+    const old = document.getElementById("joinCodeInput");
+    const typed = old ? old.value : "";
+    const focused = old && document.activeElement === old;
+    arcadeExtraEl.innerHTML = extra;
+    const input = document.getElementById("joinCodeInput");
+    input.value = typed;
+    if (focused) {
+      input.focus();
+      input.setSelectionRange(typed.length, typed.length);
+    }
+  }
   overlayEl.classList.remove("hidden");
 }
 
+/** Local games pause while settings are open. */
+let pausedAt = 0;
+
+function localGamePaused() {
+  return pausedAt > 0;
+}
+
+function pauseLocalGame() {
+  if (pausedAt || mode === "online" || !overlayEl.classList.contains("hidden") || localState.buffPickActive) return;
+  resetInputState();
+  pausedAt = Date.now();
+}
+
+function resumeLocalGame() {
+  if (!pausedAt) return;
+  const since = pausedAt;
+  const gap = Date.now() - since;
+  pausedAt = 0;
+  // Push every running timer forward so nothing expires during the pause.
+  const shift = (obj, fields) => {
+    if (!obj) return;
+    for (const f of fields) if (Number.isFinite(obj[f]) && obj[f] > 0) obj[f] += gap;
+  };
+  if (roundLockUntil > since) roundLockUntil += gap;
+  if (roundIntermissionStartAt > 0) roundIntermissionStartAt += gap;
+  localState.players.forEach((p) =>
+    shift(p, ["lastShotAt", "orbReadyAt", "suplexReadyAt", "fireStartAt", "fireNextDamageAt", "fireCooldownUntil",
+      "freezeRootUntil", "stunUntil", "coilUntil", "coilReadyAt", "poisonUntil", "poisonNextTickAt", "burnUntil", "burnNextTickAt", "chargeStartAt"])
+  );
+  localState.projectiles.forEach((s) => shift(s, ["spawnedAt", "armedAt", "expiresAt", "dormantUntil", "freezeTriangleUntil"]));
+  visualState.forEach((v) => shift(v, ["recoilUntil", "attackUntil", "attackStartAt", "nextMeleeAt", "shootFlashUntil"]));
+  shift(localState.crownCeremony, ["startedAt"]);
+  shift(localState.suplex, ["startedAt"]);
+  shift(bot, ["nextThinkAt", "nextAttackAt", "nextOrbAt", "nextSuplexTryAt", "nextSnakeTryAt", "lastSwingSeen"]);
+}
+
 function openSettings() {
+  pauseLocalGame();
   settingsDrawerEl.classList.add("open");
   settingsBackdropEl.classList.remove("hidden");
 }
 
 function closeSettings() {
+  resumeLocalGame();
   settingsDrawerEl.classList.remove("open");
   settingsBackdropEl.classList.add("hidden");
 }
 
 function setArcadeStep(step) {
+  cancelAbilityKeyBinds();
+  if (step === "mode" || step === "difficulty" || (step === "character_p1" && !/^(weapon|ability)_/.test(arcadeStep || ""))) {
+    clearStartingAbilityOffers();
+  }
   arcadeStep = step;
   teardownRemapWizard();
   clearArcadeExtra();
@@ -2693,6 +3330,11 @@ function setArcadeStep(step) {
       const after = JSON.stringify(addonLive?.selection || null);
       if (arcadeStep === step && after !== before) renderLoadoutSelectScreen(kind, playerIdx);
     });
+    return;
+  }
+  if (step === "ability_p1" || step === "ability_p2") {
+    activeLoadoutForPlayer(step.endsWith("2") ? 1 : 0).pickingSecond = false;
+    renderStartingAbilityScreen(step.endsWith("2") ? 1 : 0);
     return;
   }
   if (step === "controls_p1") {
@@ -2729,6 +3371,12 @@ function setArcadeStep(step) {
         { id: "online", label: "Online" },
       ],
     },
+    difficulty: {
+      index: "Bot difficulty",
+      title: "Choose Your Bot",
+      text: "The bot gets tougher when you're winning and eases off when you're losing. It starts fresh every match.",
+      actions: Object.entries(BOT_LEVELS).map(([id, lvl]) => ({ id: `bot_${id}`, label: lvl.label, desc: lvl.desc })),
+    },
   };
   const view = steps[step];
   if (!view) {
@@ -2743,6 +3391,12 @@ function setArcadeStep(step) {
     arcadeExtraEl.innerHTML =
       '<p class="bind-muted">The game stays landscape, even if the phone is upright. On iPhone Safari in landscape, scroll once when prompted so the browser bars tuck away. Add to Home Screen for a true full-screen icon. The joystick and buttons sit beside the fight once the match starts.</p>';
   }
+  if (step === "welcome" && arcadeExtraEl) {
+    arcadeExtraEl.insertAdjacentHTML(
+      "afterbegin",
+      `<p class="player-level" style="margin:8px 0;font-weight:700;color:#fde047">★ Level ${playerLevel} · Win ${WINS_TO_END_MATCH} rounds in 1 Player or Online to earn ${LEVELS_PER_MATCH_WIN} levels</p>`
+    );
+  }
   const useSwipeActions = isTouchDevice && view.actions.length > 1;
   if (useSwipeActions) {
     arcadeCardEl?.classList.add("arcade-card--carousel");
@@ -2752,6 +3406,7 @@ function setArcadeStep(step) {
       options: view.actions.map((action) => ({
         id: action.id,
         label: action.label,
+        desc: action.desc,
         enabled: true,
       })),
       ariaLabel: `${view.title}, swipe sideways`,
@@ -2765,12 +3420,12 @@ function setArcadeStep(step) {
         text.textContent = opt.label;
         const desc = document.createElement("span");
         desc.className = "char-slide-desc";
-        desc.textContent =
-          opt.id === "single"
+        desc.textContent = opt.desc ||
+          (opt.id === "single"
             ? "Fight the computer."
             : opt.id === "multi"
               ? "Two players on this phone or keyboard."
-              : "Challenge a friend online.";
+              : "Challenge a friend online.");
         body.append(text, desc);
         return body;
       },
@@ -2802,6 +3457,52 @@ function hideArcadeOverlay() {
  * Melee: keyed sword (plate points left in source; hilt at origin) + light reach hint.
  * Art is shared for both fighters (P0 / P1 / fallback bodies).
  */
+function bowGlow(charge) {
+  return charge >= 0.1 ? chargeTierFromDisplayRatio(charge).glow : null;
+}
+
+function drawHeldBow(p, idx, baseY, charge, kick = 0) {
+  const fac = p.facing || 1;
+  const theme = (selectedCharacterForRender(idx, p).split(":")[1]) || "royal";
+  ctx.save();
+  ctx.translate(Math.floor(p.x + PLAYER_BODY_W * 0.5) + fac * (18 - kick), Math.floor(baseY + 8));
+  ctx.scale(fac, 1);
+  Fighters.drawWorldBow(ctx, theme, charge, charge != null ? bowGlow(charge) : null);
+  ctx.restore();
+}
+
+function drawChargingBow(p, idx, baseY, heldMs) {
+  const charge = AddonCatalog.bowChargeRatio(heldMs, p);
+  drawHeldBow(p, idx, baseY, charge);
+  // Charge meter under the health bar.
+  const bw = 46;
+  const x = Math.round(p.x + PLAYER_BODY_W / 2 - bw / 2);
+  const y = Math.round(fighterHealthBarY(baseY, idx) + 11);
+  ctx.save();
+  ctx.fillStyle = "rgba(4, 8, 18, 0.92)";
+  ctx.fillRect(x - 1, y - 1, bw + 2, 6);
+  ctx.fillStyle = chargeTierFromDisplayRatio(charge).core;
+  ctx.fillRect(x, y, Math.round(bw * charge), 4);
+  ctx.restore();
+}
+
+/** Thin meter under the health bar that fills back up while an attack recharges. */
+function drawAttackCooldown(p, idx, v, baseY, now) {
+  const left = (v.nextMeleeAt || 0) - now;
+  if (left <= 0 || !v.meleeCooldownMs) return;
+  if (mode === "single" && idx === 1) return;
+  if (mode === "online" && idx !== playerIndex) return;
+  const bw = 46;
+  const x = Math.round(p.x + PLAYER_BODY_W / 2 - bw / 2);
+  const y = Math.round(fighterHealthBarY(baseY, idx) + 11);
+  ctx.save();
+  ctx.fillStyle = "rgba(4, 8, 18, 0.92)";
+  ctx.fillRect(x - 1, y - 1, bw + 2, 6);
+  ctx.fillStyle = "#facc15";
+  ctx.fillRect(x, y, Math.round(bw * (1 - left / v.meleeCooldownMs)), 4);
+  ctx.restore();
+}
+
 function drawMeleeSwingIndicator(p, v, baseY) {
   const now = Date.now();
   if (now >= v.attackUntil) return;
@@ -2811,51 +3512,61 @@ function drawMeleeSwingIndicator(p, v, baseY) {
   const idx = p.color === "#2f7dff" ? 0 : 1;
   const weapon = selectedWeaponForPlayer(idx, p);
   const hx = Math.floor(p.x + PLAYER_BODY_W * 0.5);
+  if (weapon === "bow" && window.Fighters) {
+    drawHeldBow(p, idx, baseY, null, Math.round((1 - swingT) * 4));
+    return;
+  }
   const hy = Math.floor(baseY + 24);
   const weaponStats = weaponStatsForId(weapon);
-  const reach = MELEE_RANGE * (p.meleeRangeScale != null ? p.meleeRangeScale : 1) * (weaponStats.rangeScale || 1) + 10;
+  const reach = AddonCatalog.meleeReach(p, weaponStats);
   const active = swingT > 0.12 && swingT < 0.62;
   const steps = Math.ceil(reach / 3);
+  const travel = clamp(swingT / SWING_ARC_TRAVEL, 0, 1);
+  const downward = DOWNWARD_SWING_WEAPONS.has(weapon);
+  // 0 = low in front of the fighter, 1 = overhead.
+  const height = downward ? 1 - travel : travel;
+  // Downward strikes stop sooner so big weapon heads land near the floor instead of sinking in.
+  const low = downward ? Math.PI * 0.1 : SWING_ARC_LOW;
+  const swingAng = low + (SWING_ARC_HIGH - low) * height;
+  // The hand moves with the swing so the weapon reaches above the fighter's head.
+  const handX = hx + fac * 15;
+  const handY = Math.floor(baseY + (downward ? 2 - height * 4 : 12 - height * 14));
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   if (weapon !== "sword" && weapon !== "staff" && window.Fighters) {
-    const handX = hx + fac * 10;
-    const handY = Math.floor(baseY + 28);
     const theme = (selectedCharacterForRender(idx, p).split(":")[1]) || "forest";
     ctx.save();
     ctx.translate(handX, handY);
     ctx.scale(fac, 1);
-    ctx.rotate(-0.7 + swingT * 1.5);
+    ctx.rotate(swingAng);
+    if (downward) ctx.scale(1, -1);
     Fighters.drawWorldWeapon(ctx, weapon, theme, swingT);
     ctx.restore();
   } else if (weapon === "staff" && staffSlap?.frames?.length >= STAFF_SWING_FRAMES) {
-    const animT = clamp(swingT * STAFF_SWING_ANIM_SPEED, 0, 0.999);
-    const frameIdx = Math.min(STAFF_SWING_FRAMES - 1, Math.floor(animT * STAFF_SWING_FRAMES));
-    const bl = staffSlap.frames[frameIdx];
-    const s = ((72 / Math.max(1, bl.cw)) / 1.5) * 1.5;
+    // Frame 0 is the straight staff with its tip on the left, so flip it to point forward.
+    const bl = staffSlap.frames[0];
+    const s = 64 / Math.max(1, bl.cw);
     const w = bl.cw * s;
     const h = bl.ch * s;
-    const handX = hx + fac * 22;
-    const handY = Math.floor(baseY + 20);
     ctx.save();
     ctx.translate(handX, handY);
     ctx.scale(fac, 1);
-    ctx.drawImage(bl.canvas, bl.cx, bl.cy, bl.cw, bl.ch, -8 - w * 0.1, -h * 0.5, w, h);
+    ctx.rotate(swingAng);
+    ctx.scale(-1, 1);
+    ctx.drawImage(bl.canvas, bl.cx, bl.cy, bl.cw, bl.ch, 6 - w, -h * 0.5, w, h);
     ctx.restore();
   } else if (meleeSwordBlit) {
     const bl = meleeSwordBlit;
     const s = Math.max(1.85, 17 / bl.ch) / 13.2;
     const duelistSwordMult =
       p.meleeRangeScale != null && p.meleeRangeScale >= 2 ? 2 : 1;
-    const w = bl.cw * s * duelistSwordMult;
+    const w = bl.cw * s * Math.max(duelistSwordMult, p.meleeRangeScale || 1);
     const h = bl.ch * s * duelistSwordMult;
-    const handX = hx + fac * 8;
-    const handY = Math.floor(baseY + 20);
-    const ang = (0.52 - swingT) * Math.PI * 0.55;
     ctx.save();
     ctx.translate(handX, handY);
-    ctx.rotate(ang);
-    ctx.scale(-fac, 1);
+    ctx.scale(fac, 1);
+    ctx.rotate(swingAng);
+    ctx.scale(-1, 1);
     ctx.drawImage(bl.canvas, bl.cx, bl.cy, bl.cw, bl.ch, -w, -h * 0.5, w, h);
     ctx.restore();
     for (let i = 1; i < steps; i += 1) {
@@ -2907,16 +3618,109 @@ function drawFighterTopColorBand(p, baseY, idx) {
  * Top-of-screen HP HUD was removed so health "goes down" onto the fighters.
  * Sprite feet sit at baseY + PLAYER_BODY_H; art is ~PLAYER_DRAW_H tall.
  */
+/** One char per 2x2 world pixel. */
+const CROWN_ART = [
+  ".......o.......",
+  "......oyo......",
+  ".o....oyo....o.",
+  "oyo...oyo...oyo",
+  "oyyo.oyyyo.oyyo",
+  "oygyoyygyyoygyo",
+  "ogggggggggggggo",
+  "oyyyyyyyyyyyyyo",
+  "ogbgggrrrgggbgo",
+  "odddddddddddddo",
+  ".ooooooooooooo.",
+];
+const CROWN_COLORS = { o: "#3b2208", y: "#fff3a0", g: "#f6c21c", d: "#c47f0e", r: "#e8324a", b: "#3aa0ff" };
+const CROWN_DROP_MS = 700;
+/** Where the crown sits on each head: [forward offset, depth below the sprite top]. */
+const CROWN_FIT = {
+  knight: [5, 20],
+  dragon: [4, 16],
+  funus: [0, 8],
+  orc: [3, 12],
+  asura: [1, 8],
+  minotaur: [0, 12],
+  cobra: [2, 10],
+};
+let crownSprite = null;
+
+/** The last round's winner wears the crown until they lose a round. */
+function crownHolderIdx() {
+  const idx = localState.crownCeremony ? localState.crownCeremony.winnerIdx : localState.roundResult?.winnerIdx;
+  return Number.isInteger(idx) ? idx : -1;
+}
+
+function crownFitFor(characterId) {
+  return CROWN_FIT[characterId.split(":")[0]] || [0, 6];
+}
+
+function fighterHealthBarY(baseY, idx) {
+  const characterId = selectedCharacterForRender(idx, localState.players[idx]);
+  const lift = crownHolderIdx() === idx ? 24 - crownFitFor(characterId)[1] : 0;
+  return Math.max(4, baseY + PLAYER_BODY_H - fighterDrawH(characterId) - 18 - lift);
+}
+
+function getCrownSprite() {
+  if (crownSprite) return crownSprite;
+  crownSprite = document.createElement("canvas");
+  crownSprite.width = CROWN_ART[0].length;
+  crownSprite.height = CROWN_ART.length;
+  const c = crownSprite.getContext("2d");
+  CROWN_ART.forEach((row, y) => {
+    [...row].forEach((ch, x) => {
+      if (!CROWN_COLORS[ch]) return;
+      c.fillStyle = CROWN_COLORS[ch];
+      c.fillRect(x, y, 1, 1);
+    });
+  });
+  return crownSprite;
+}
+
+function drawWinnerCrown(characterId, footX, footY, facing, now) {
+  const [forward, depth] = crownFitFor(characterId);
+  const sprite = getCrownSprite();
+  const w = sprite.width * 2;
+  const h = sprite.height * 2;
+  const cx = footX + forward * facing;
+  let bottom = footY - fighterDrawH(characterId) + depth;
+  const ceremony = localState.crownCeremony;
+  const t = ceremony ? now - ceremony.startedAt : Infinity;
+  if (t < CROWN_DROP_MS) {
+    const k = clamp(t / CROWN_DROP_MS, 0, 1);
+    // A new crown falls onto the head; a kept crown does a little hop.
+    bottom -= ceremony.kept ? Math.sin(k * Math.PI) * 20 : (1 - k * k) * 110;
+  }
+  const x = Math.round((cx - w / 2) / 2) * 2;
+  const y = Math.round((Math.max(h, bottom) - h) / 2) * 2;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite, x, y, w, h);
+  if (ceremony && t >= CROWN_DROP_MS) {
+    const since = t - CROWN_DROP_MS;
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2 + since * 0.002;
+      const r = 22 + Math.min(1, since / 400) * 8;
+      const sx = Math.round(cx + Math.cos(a) * r);
+      const sy = Math.round(y + h / 2 + Math.sin(a) * r * 0.75);
+      if ((Math.floor(since / 150) + i) % 3 === 0) continue;
+      ctx.fillStyle = i % 2 ? "#ffffff" : "#ffe45c";
+      ctx.fillRect(sx - 4, sy - 1, 8, 2);
+      ctx.fillRect(sx - 1, sy - 4, 2, 8);
+    }
+  }
+  ctx.restore();
+}
+
 function drawFighterHealthBar(p, baseY, idx) {
   if (idx !== 0 && idx !== 1) return;
   const maxHp = Math.max(1, playerMaxHp(p));
   const ratio = clamp((p.health ?? maxHp) / maxHp, 0, 1);
   const bw = 46;
   const bh = 8;
-  const gapAboveHead = 10;
-  const spriteTop = baseY + PLAYER_BODY_H - PLAYER_DRAW_H;
   const x = Math.round(p.x + PLAYER_BODY_W / 2 - bw / 2);
-  const y = Math.round(Math.max(4, spriteTop - gapAboveHead - bh));
+  const y = Math.round(fighterHealthBarY(baseY, idx));
   const fillW = Math.max(0, Math.round(bw * ratio));
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -2937,6 +3741,7 @@ function drawFighterHealthBar(p, baseY, idx) {
 }
 
 function dragonRunInputDirection(idx, p, v) {
+  if (localState.crownCeremony || AddonCatalog.isStunned(p, Date.now()) || AddonCatalog.isCoiled(p, Date.now())) return 0;
   if (mode === "online") {
     if (idx === playerIndex) {
       const ok = onlineK();
@@ -2946,8 +3751,7 @@ function dragonRunInputDirection(idx, p, v) {
       if (Math.abs(p.vx || 0) > 0.1) return Math.sign(p.vx);
       return 0;
     }
-    if (v.prevDrawX == null || Math.abs(p.x - v.prevDrawX) <= 0.2) return 0;
-    return Math.sign(p.x - v.prevDrawX);
+    return Math.abs(p.vx || 0) > 0.1 ? Math.sign(p.vx) : 0;
   }
 
   if (idx === 0 || mode === "multi") {
@@ -2956,11 +3760,12 @@ function dragonRunInputDirection(idx, p, v) {
     const left = keys.has(b.left) || pad.left;
     const right = keys.has(b.right) || pad.right;
     if (left !== right) return left ? -1 : 1;
-    if (Math.abs(p.vx || 0) > 0.1) return Math.sign(p.vx);
+    // Knockback alone shouldn't look like running away.
     return 0;
   }
 
-  return Math.abs(p.vx || 0) > 0.1 ? Math.sign(p.vx) : 0;
+  // The bot can back away while still facing its opponent.
+  return Math.abs(p.vx || 0) > 0.1 ? p.facing || Math.sign(p.vx) : 0;
 }
 
 function drawPlayer(p) {
@@ -3017,7 +3822,7 @@ function drawPlayer(p) {
           return { canvas: fr.canvas, cx: fr.cx, cy: fr.cy, cw: fr.cw, ch: fr.ch };
         })()
       : dragonIdleBlit;
-    const s = Math.min(PLAYER_DRAW_W / bl.cw, PLAYER_DRAW_H / bl.ch);
+    const s = PLAYER_DRAW_H / bl.ch;
     const dw = bl.cw * s;
     const dh = bl.ch * s;
     const footX = p.x + PLAYER_BODY_W / 2 - recoil * 4 * (p.facing || 1) + freezeVibeX;
@@ -3052,7 +3857,7 @@ function drawPlayer(p) {
           return { canvas: fr.canvas, cx: fr.cx, cy: fr.cy, cw: fr.cw, ch: fr.ch };
         })()
       : funusIdleBlit;
-    const s = Math.min(PLAYER_DRAW_W / bl.cw, PLAYER_DRAW_H / bl.ch);
+    const s = FUNUS_DRAW_H / bl.ch;
     const dw = bl.cw * s;
     const dh = bl.ch * s;
     const footX = p.x + PLAYER_BODY_W / 2 - recoil * 4 * (p.facing || 1) + freezeVibeX;
@@ -3070,7 +3875,7 @@ function drawPlayer(p) {
   } else if (characterId === "knight" && idx === 0 && percivalIdleBlit) {
     const movingH =
       mode === "online"
-        ? v.prevDrawX != null && Math.abs(p.x - v.prevDrawX) > 0.2
+        ? Math.abs(p.vx || 0) > 0.1
         : Math.abs(p.vx) > 0.1;
     const useHit = recoil > 0 && percivalHitBlit != null;
     const useRun =
@@ -3085,7 +3890,7 @@ function drawPlayer(p) {
             return { canvas: fr.canvas, cx: fr.cx, cy: fr.cy, cw: fr.cw, ch: fr.ch };
           })()
         : percivalIdleBlit;
-    const s = Math.min(PLAYER_DRAW_W / bl.cw, PLAYER_DRAW_H / bl.ch);
+    const s = PLAYER_DRAW_H / bl.ch;
     const dw = bl.cw * s;
     const dh = bl.ch * s;
     const footX = p.x + PLAYER_BODY_W / 2 - recoil * 4 * (p.facing || 1) + freezeVibeX;
@@ -3103,7 +3908,7 @@ function drawPlayer(p) {
   } else if (characterId === "knight" && idx === 1 && guy2IdleBlit) {
     const movingH =
       mode === "online"
-        ? v.prevDrawX != null && Math.abs(p.x - v.prevDrawX) > 0.2
+        ? Math.abs(p.vx || 0) > 0.1
         : Math.abs(p.vx) > 0.1;
     const useHit = recoil > 0 && guy2HitBlit != null;
     const useRun =
@@ -3118,7 +3923,7 @@ function drawPlayer(p) {
             return { canvas: fr.canvas, cx: fr.cx, cy: fr.cy, cw: fr.cw, ch: fr.ch };
           })()
         : guy2IdleBlit;
-    const s = Math.min(PLAYER_DRAW_W / bl.cw, PLAYER_DRAW_H / bl.ch);
+    const s = PLAYER_DRAW_H / bl.ch;
     const dw = bl.cw * s;
     const dh = bl.ch * s;
     const footX = p.x + PLAYER_BODY_W / 2 - recoil * 4 * (p.facing || 1) + freezeVibeX;
@@ -3187,6 +3992,11 @@ function drawPlayer(p) {
     ctx.restore();
   }
 
+  if (crownHolderIdx() === idx) {
+    const lean = addonFighter && attackPose ? 4 : 0;
+    const fac = p.facing || 1;
+    drawWinnerCrown(characterId, p.x + PLAYER_BODY_W / 2 + (lean - recoil * 4) * fac + freezeVibeX, baseY + PLAYER_BODY_H + freezeVibeY, fac, now);
+  }
   drawFighterHealthBar(p, baseY, idx);
   // Color band only for the plain rectangle fallback — sprites already show who is who.
   const drewSprite =
@@ -3196,20 +4006,11 @@ function drawPlayer(p) {
     (characterId === "knight" && ((idx === 0 && !!percivalIdleBlit) || (idx === 1 && !!guy2IdleBlit)));
   if (!drewSprite) drawFighterTopColorBand(p, baseY, idx);
 
-  if (attackPose) drawMeleeSwingIndicator(p, v, baseY);
-  else if (addonFighter && window.Fighters) {
-    const weaponId = selectedWeaponForPlayer(idx, p);
-    if (weaponId !== "sword" && weaponId !== "staff") {
-      const fac = p.facing || 1;
-      const theme = (characterId.split(":")[1]) || "forest";
-      ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.translate(p.x + PLAYER_BODY_W * 0.5 + fac * 12 + freezeVibeX, baseY + PLAYER_BODY_H * 0.72 + freezeVibeY);
-      ctx.scale(fac, 1);
-      ctx.rotate(0.35);
-      Fighters.drawWorldWeapon(ctx, weaponId, theme, 0.2);
-      ctx.restore();
-    }
+  // Weapons are only visible while attacking or charging a bow.
+  if (v.bowChargeStart && window.Fighters) drawChargingBow(p, idx, baseY, now - v.bowChargeStart);
+  else {
+    if (attackPose) drawMeleeSwingIndicator(p, v, baseY);
+    if (!localState.crownCeremony) drawAttackCooldown(p, idx, v, baseY, now);
   }
 
   const cx = p.x + PLAYER_BODY_W / 2 - recoil * 6 * (p.facing || 1);
@@ -3243,7 +4044,8 @@ function drawShootMuzzleWorld(p, v, cx, feetY) {
 }
 
 function playerMaxHp(p) {
-  return p.maxHealth != null ? p.maxHealth : DEFAULT_MAX_HP;
+  // Online, the server's maxHealth already includes the weapon bonus.
+  return (p.maxHealth != null ? p.maxHealth : DEFAULT_MAX_HP) + (p.weaponHp || 0);
 }
 
 function playerAmmoMax(p) {
@@ -3251,7 +4053,6 @@ function playerAmmoMax(p) {
 }
 
 function playerOrbAmmoDisplay(p) {
-  if (mode === "online") return null;
   return clamp(p.orbAmmo != null ? p.orbAmmo : playerAmmoMax(p), 0, playerAmmoMax(p));
 }
 
@@ -3327,6 +4128,32 @@ function drawChargeOrb(p, playerIdx) {
 
 function drawProjectile(s) {
   if ((s.dormantUntil || 0) > Date.now()) return;
+  if (s.arrow && window.Fighters) {
+    ctx.save();
+    ctx.translate(Math.floor(s.x + s.w / 2), Math.floor(s.y + s.h / 2));
+    ctx.scale(s.vx >= 0 ? 1 : -1, 1);
+    if (s.vy) ctx.rotate(Math.atan2(s.vy, Math.abs(s.vx)));
+    Fighters.drawWorldArrow(ctx, s.theme, s.burnDamage ? "rgba(255, 110, 30, 0.7)" : bowGlow(s.charge || 0));
+    ctx.restore();
+    return;
+  }
+  if (s.venom) {
+    const cx = Math.floor(s.x + s.w / 2);
+    const cy = Math.floor(s.y + s.h / 2);
+    const dir = s.vx >= 0 ? 1 : -1;
+    ctx.fillStyle = "rgba(132, 204, 22, 0.45)";
+    ctx.fillRect(cx - dir * 14 - 5, cy - 5, 10, 10);
+    ctx.fillRect(cx - dir * 26 - 3, cy - 3, 6, 6);
+    ctx.fillStyle = "#1a2e05";
+    ctx.fillRect(cx - 10, cy - 6, 20, 12);
+    ctx.fillRect(cx - 6, cy - 10, 12, 20);
+    ctx.fillStyle = "#84cc16";
+    ctx.fillRect(cx - 8, cy - 4, 16, 8);
+    ctx.fillRect(cx - 4, cy - 8, 8, 16);
+    ctx.fillStyle = "#ecfccb";
+    ctx.fillRect(cx - 4, cy - 4, 4, 4);
+    return;
+  }
   if (s.trapSeedSpot) {
     const x = Math.floor(s.x);
     const y = Math.floor(s.y);
@@ -3409,7 +4236,7 @@ function drawProjectile(s) {
   const back = s.vx >= 0 ? -1 : 1;
   for (let k = 1; k <= trail; k += 1) {
     ctx.fillStyle = `rgba(255,255,255,${0.35 - k * 0.08})`;
-    ctx.fillRect(x - back * k * 2, y + Math.floor(h / 3), 2, 2);
+    ctx.fillRect((back < 0 ? x - 2 : x + w) + back * k * 2, y + Math.floor(h / 3), 2, 2);
   }
   if (s.freezeTriangleUntil && Date.now() < s.freezeTriangleUntil) {
     const dir = s.vx >= 0 ? 1 : -1;
@@ -3431,17 +4258,53 @@ function drawProjectile(s) {
   ctx.restore();
 }
 
-function render() {
+/** Physics always runs at 60 steps per second, whatever the screen's refresh rate. */
+const PHYSICS_STEP_MS = 1000 / 60;
+let lastFrameAt = 0;
+let physicsBacklog = 0;
+
+function advanceLocalGame(frameAt) {
+  const elapsed = lastFrameAt ? Math.min(100, Math.max(0, frameAt - lastFrameAt)) : PHYSICS_STEP_MS;
+  lastFrameAt = frameAt;
+  physicsBacklog += elapsed;
+  // A little slack keeps a 60 Hz screen at exactly one step per frame.
+  while (physicsBacklog >= PHYSICS_STEP_MS - 2) {
+    updateLocalGame();
+    physicsBacklog -= PHYSICS_STEP_MS;
+  }
+}
+
+function render(frameAt = performance.now()) {
   applyTouchInput();
   refreshTouchOverlayVisibility();
-  updateLocalGame();
+  advanceLocalGame(frameAt);
   beginPixelGameFrame();
   drawArenaBackground();
   drawPlatforms();
   drawPixelGroundStrip();
+  drawSnakes();
   localState.projectiles.forEach(drawProjectile);
   localState.players.forEach(drawFireBreath);
-  localState.players.forEach(drawPlayer);
+  localState.players.forEach((p, i) => {
+    const beaten = localState.crownCeremony && localState.crownCeremony.winnerIdx !== i;
+    ctx.globalAlpha = beaten ? 0.4 : 1;
+    const throwState = localState.suplex;
+    if (throwState && throwState.idx !== i) {
+      const cx = p.x + PLAYER_BODY_W / 2;
+      const cy = p.y + PLAYER_BODY_H - fighterDrawH(selectedCharacterForRender(i, p)) / 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(AddonCatalog.suplexAngle(throwState, Date.now()));
+      ctx.translate(-cx, -cy);
+      drawPlayer(p);
+      ctx.restore();
+    } else {
+      drawPlayer(p);
+    }
+    ctx.globalAlpha = 1;
+  });
+  localState.players.forEach(drawCoils);
+  localState.players.forEach(drawStunStars);
   if (overlayEl.classList.contains("hidden")) {
     localState.players.forEach((p, i) => drawChargeOrb(p, i));
   }
@@ -3452,12 +4315,13 @@ function render() {
 
 function applyTouchPadActions(playerIdx, pad, binding) {
   if (pad.jump && !pad.prevJump) tryJump(playerIdx, binding.jump);
-  if (pad.attack && !pad.prevAttack) doMelee(playerIdx);
+  if (pad.attack && !pad.prevAttack) pressAttack(playerIdx);
+  if (!pad.attack && pad.prevAttack) releaseAttack(playerIdx);
   if (pad.orb && !pad.prevOrb && !visualState[playerIdx].charging) {
-    if (Date.now() >= roundLockUntil && !playerInEnemyFire(playerIdx)) {
+    if (Date.now() >= roundLockUntil && !actionsBlocked(playerIdx)) {
       const p = localState.players[playerIdx];
       const ammo = p.orbAmmo != null ? p.orbAmmo : playerAmmoMax(p);
-      if (ammo > 0) {
+      if (ammo > 0 && !orbOnCooldown(p)) {
         p.chargeStartAt = Date.now();
         visualState[playerIdx].charging = true;
       }
@@ -3470,7 +4334,10 @@ function applyTouchPadActions(playerIdx, pad, binding) {
     if (wasCharging && heldMs >= CHARGE_THRESHOLD_MS) fireProjectile(playerIdx);
   }
   if (pad.fire && !pad.prevFire) startFireBreathLocal(playerIdx);
-  if (!pad.fire && pad.prevFire) stopFireBreathLocal(playerIdx);
+  if (!pad.fire && pad.prevFire) stopFireBreathLocal(playerIdx, true);
+  if (pad.pound && !pad.prevPound) triggerGroundPoundLocal(playerIdx);
+  if (pad.warp && !pad.prevWarp) triggerTeleportLocal(playerIdx);
+  if (pad.suplex && !pad.prevSuplex) triggerSuplexLocal(playerIdx);
 }
 
 function applyTouchInput() {
@@ -3485,23 +4352,31 @@ function applyTouchInput() {
     if (mode === "multi") applyTouchPadActions(1, touchPads[1], keyBindings.p1);
   } else if (socket && roomId) {
     const controls = onlineControlsFromInput();
-    if (touchState.left !== touchState.prevLeft || touchState.right !== touchState.prevRight) {
+    if (
+      touchState.left !== touchState.prevLeft ||
+      touchState.right !== touchState.prevRight ||
+      touchState.jump !== touchState.prevJump
+    ) {
       socket.emit("match:input", onlineInputPayload(null, controls));
     }
-    if (touchState.attack && !touchState.prevAttack && !onlineIntermissionActive() && !playerInEnemyFire(playerIndex)) {
-      if (triggerSwing(playerIndex)) socket.emit("match:input", onlineInputPayload("melee", controls));
+    if (touchState.attack && !touchState.prevAttack && !onlineIntermissionActive() && !actionsBlocked(playerIndex)) {
+      pressOnlineAttack(controls);
     }
-    if (touchState.orb && !touchState.prevOrb && !onlineIntermissionActive() && !playerInEnemyFire(playerIndex)) {
-      visualState[playerIndex].charging = true;
-      visualState[playerIndex].chargeKeyDownAt = Date.now();
-      socket.emit("match:input", onlineInputPayload("chargeStart", controls));
+    if (!touchState.attack && touchState.prevAttack) releaseOnlineAttack(controls);
+    if (touchState.orb && !touchState.prevOrb) pressOnlineOrb(controls);
+    if (!touchState.orb && touchState.prevOrb) releaseOnlineOrb(controls);
+    if (!onlineIntermissionActive() && !actionsBlocked(playerIndex)) {
+      const me = localState.players[playerIndex];
+      if (touchState.pound && !touchState.prevPound && me?.groundPoundUsesLeft > 0) {
+        triggerScreenShake();
+        socket.emit("match:input", onlineInputPayload("groundPound", controls));
+      }
+      if (touchState.suplex && !touchState.prevSuplex) pressOnlineSuplex(controls);
+      if (touchState.warp && !touchState.prevWarp && me?.teleportUsesLeft > 0) {
+        socket.emit("match:input", onlineInputPayload("teleport", controls));
+      }
     }
-    if (!touchState.orb && touchState.prevOrb && !onlineIntermissionActive()) {
-      visualState[playerIndex].charging = false;
-      triggerSwing(playerIndex);
-      socket.emit("match:input", onlineInputPayload("chargeRelease", controls));
-    }
-    if (touchState.fire && !touchState.prevFire && !onlineIntermissionActive() && !playerInEnemyFire(playerIndex)) {
+    if (touchState.fire && !touchState.prevFire && !onlineIntermissionActive() && !actionsBlocked(playerIndex)) {
       socket.emit("match:input", onlineInputPayload("fireStart", controls));
     }
     if (!touchState.fire && touchState.prevFire) {
@@ -3672,6 +4547,74 @@ function drawPlatforms() {
   });
 }
 
+function onSnakeLevel() {
+  return localState.levelIndex === AddonCatalog.SNAKE_LEVEL_INDEX;
+}
+
+let idleSnakes = null;
+
+function drawSnakes() {
+  if (!onSnakeLevel()) return;
+  idleSnakes = idleSnakes || AddonCatalog.createSnakes();
+  const snakes = localState.snakes || idleSnakes;
+  const top = AddonCatalog.SNAKE_BRANCH_Y;
+  const t = performance.now() / 1000;
+  const nervous = snakes.elapsedMs > AddonCatalog.SNAKE_DELAY_MS - 5000;
+  ctx.fillStyle = "#2a1a0e";
+  ctx.fillRect(0, top - 8, VIEW_W, 12);
+  ctx.fillStyle = "#6b4423";
+  ctx.fillRect(0, top - 6, VIEW_W, 8);
+  for (let x = 20; x < VIEW_W; x += 64) {
+    ctx.fillStyle = (x / 64) % 2 < 1 ? "#2f6b2a" : "#3f8a34";
+    ctx.fillRect(x, top - 14, 28, 10);
+    ctx.fillRect(x + 8, top - 18, 12, 4);
+  }
+  snakes.list.forEach((s, i) => {
+    if (s.killedAt != null && !localState.crownCeremony) {
+      const k = (snakes.elapsedMs - s.killedAt) / AddonCatalog.SNAKE_KILL_FX_MS;
+      if (k >= 1) return;
+      ctx.fillStyle = k < 0.4 ? "#ecfccb" : "#84cc16";
+      for (let n = 0; n < 8; n += 1) {
+        const ang = (n / 8) * Math.PI * 2;
+        const size = 8 * (1 - k) + 2;
+        ctx.fillRect(s.x + Math.cos(ang) * (8 + k * 34) - size / 2, s.killY + Math.sin(ang) * (8 + k * 34) - size / 2, size, size);
+      }
+      return;
+    }
+    if (s.state === "gone" || (localState.crownCeremony && s.state !== "hang")) return;
+    const crawl = s.state === "crawl";
+    if (crawl && s.leaveAt - snakes.elapsedMs < 1500 && Math.floor(t * 8) % 2) return;
+    const speed = nervous ? 14 : 3;
+    const parts = [];
+    for (let k = 0; k < 9; k += 1) {
+      const wave = Math.sin(t * (crawl ? 9 : speed) + i * 1.7 - k * 0.8);
+      const size = k < 2 ? 6 : 10;
+      if (crawl) parts.push([s.x + s.dir * (k * 6 - 26), s.y - 6 - Math.max(0, wave) * 5 - (k > 6 ? (k - 6) * 4 : 0), size]);
+      else parts.push([s.x + wave * (k / 8) * 8, s.y - 56 + k * 6, size]);
+    }
+    const block = (x, y, w, h, color) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x - w / 2), Math.round(y - h / 2), w, h);
+    };
+    parts.forEach(([x, y, n]) => block(x, y, n + 4, n + 4, "#10200c"));
+    parts.forEach(([x, y, n], k) => block(x, y, n, n, k % 2 ? "#84cc16" : "#4d9a1c"));
+    const [hx, hy] = parts[8];
+    const flick = Math.floor(t * 3 + i) % 3 === 0;
+    if (crawl) {
+      if (flick) block(hx + s.dir * 12, hy + 2, 8, 2, "#ef4444");
+      block(hx + s.dir * 2, hy, 18, 14, "#10200c");
+      block(hx + s.dir * 2, hy, 14, 10, "#a3e635");
+      block(hx + s.dir * 4, hy - 2, 4, 4, "#dc2626");
+    } else {
+      if (flick) block(hx, hy + 12, 2, 8, "#ef4444");
+      block(hx, hy + 2, 18, 16, "#10200c");
+      block(hx, hy + 2, 14, 12, "#a3e635");
+      block(hx - 4, hy + 2, 4, 4, "#dc2626");
+      block(hx + 4, hy + 2, 4, 4, "#dc2626");
+    }
+  });
+}
+
 function fireBreathRectForPlayer(p) {
   const baseY = p.y !== undefined && p.y !== null ? p.y : FLOOR_Y - PLAYER_BODY_H;
   const fac = p.facing || 1;
@@ -3689,16 +4632,79 @@ function fireBreathRectForPlayer(p) {
   };
 }
 
+/** Fighters can't act while caught in enemy fire, during a suplex, or while stunned. */
+function actionsBlocked(idx) {
+  return !!localState.suplex || AddonCatalog.isStunned(localState.players[idx], Date.now()) || playerInEnemyFire(idx);
+}
+
+/** Dizzy stars circling the head of a stunned fighter. */
+function drawCoils(p) {
+  if (!AddonCatalog.isCoiled(p, Date.now())) return;
+  const cx = p.x + PLAYER_BODY_W / 2;
+  const feet = getPlayerBaseY(p) + PLAYER_BODY_H;
+  ctx.save();
+  ctx.lineCap = "round";
+  for (let i = 0; i < 3; i += 1) {
+    ctx.beginPath();
+    ctx.ellipse(cx, feet - 12 - i * 15, 30 - i * 2, 7, i % 2 ? 0.15 : -0.15, 0, Math.PI);
+    ctx.strokeStyle = "#10200c";
+    ctx.lineWidth = 12;
+    ctx.stroke();
+    ctx.strokeStyle = i % 2 ? "#84cc16" : "#4d9a1c";
+    ctx.lineWidth = 8;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawStunStars(p, idx) {
+  const now = Date.now();
+  if (!AddonCatalog.isStunned(p, now)) return;
+  const cx = p.x + PLAYER_BODY_W / 2;
+  const cy = getPlayerBaseY(p) + PLAYER_BODY_H - fighterDrawH(selectedCharacterForRender(idx, p)) + 4;
+  ctx.save();
+  ctx.fillStyle = "#fde047";
+  ctx.strokeStyle = "#3b2a05";
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 3; i += 1) {
+    const a = now / 160 + (i * Math.PI * 2) / 3;
+    const x = cx + Math.cos(a) * 26;
+    const y = cy + Math.sin(a) * 6;
+    ctx.beginPath();
+    for (let k = 0; k < 10; k += 1) {
+      const r = k % 2 ? 4.5 : 10;
+      const t = -Math.PI / 2 + (k * Math.PI) / 5;
+      ctx.lineTo(x + Math.cos(t) * r, y + Math.sin(t) * r);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function playerInEnemyFire(idx) {
   const p = localState.players[idx];
   const enemy = localState.players[1 - idx];
   if (!p || !enemy?.fireBreathing) return false;
-  return rectsOverlap(fireBreathRectForPlayer(enemy), {
-    x: p.x,
-    y: getPlayerBaseY(p),
-    w: PLAYER_BODY_W,
-    h: PLAYER_BODY_H,
-  });
+  return rectsOverlap(fireBreathRectForPlayer(enemy), bodyRect(p)) && !platformBlocksHit(enemy, p);
+}
+
+/** Hides the part of the flame that would spill past a platform. */
+function clipFireBreathAtPlatforms(r) {
+  const cy = r.y + r.h / 2;
+  const reach = r.h * 1.5;
+  for (const plat of currentPlatforms()) {
+    if (plat.x >= r.x + r.w + 20 || plat.x + plat.w <= r.x - 20) continue;
+    if (plat.y >= cy + reach || plat.y + plat.h <= cy - reach) continue;
+    const mid = plat.y + plat.h / 2;
+    if (cy > plat.y && cy < plat.y + plat.h) continue;
+    ctx.beginPath();
+    ctx.rect(-VIEW_W, -VIEW_H, VIEW_W * 3, VIEW_H * 3);
+    if (mid < cy) ctx.rect(plat.x, -VIEW_H, plat.w, VIEW_H + mid);
+    else ctx.rect(plat.x, mid, plat.w, VIEW_H * 2 - mid);
+    ctx.clip("evenodd");
+  }
 }
 
 function drawFireBreath(p) {
@@ -3708,6 +4714,7 @@ function drawFireBreath(p) {
   const img = p.facing >= 0 ? fireBreathRightImage : fireBreathLeftImage;
   const pulse = 1 + 0.06 * Math.sin(performance.now() * 0.035);
   ctx.save();
+  clipFireBreathAtPlatforms(r);
   ctx.imageSmoothingEnabled = false;
   ctx.globalCompositeOperation = "lighter";
   if (fireBurstAnim?.frames?.length) {
@@ -3749,70 +4756,85 @@ function rectsOverlap(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
+function bodyRect(p) {
+  return { x: p.x, y: getPlayerBaseY(p), w: PLAYER_BODY_W, h: PLAYER_BODY_H };
+}
+
+function platformBlocksHit(a, b) {
+  return AddonCatalog.platformBetween(currentPlatforms(), bodyRect(a), bodyRect(b));
+}
+
 function getPlayerBaseY(p) {
   return p.y !== undefined && p.y !== null ? p.y : FLOOR_Y - PLAYER_BODY_H;
 }
 
-/**
- * World-space AABB of the visible sword blade for this frame (must match `drawMeleeSwingIndicator`).
- * Only valid during the same "active" time window as the attack arc. Returns null if no hit window.
- */
-function getMeleeSwordBladeAabb(attacker, v, tNow) {
-  if (tNow < v.attackStartAt || tNow >= v.attackUntil) return null;
-  const baseY = getPlayerBaseY(attacker);
-  const dur = v.swingDurationMs != null ? v.swingDurationMs : SWING_DURATION_MS;
-  const swingT = (tNow - v.attackStartAt) / Math.max(1, dur);
-  if (swingT < 0.12 || swingT > 0.62) return null;
-  const fac = attacker.facing || 1;
-  const hx = Math.floor(attacker.x + PLAYER_BODY_W * 0.5);
-  const idx = attacker.color === "#2f7dff" ? 0 : 1;
-  const swingWeapon = selectedWeaponForPlayer(idx, attacker);
-  if (swingWeapon !== "sword") {
-    const mrs = attacker.meleeRangeScale != null ? attacker.meleeRangeScale : 1;
-    const bladeL = MELEE_RANGE * mrs * (weaponStatsForId(swingWeapon).rangeScale || 1);
-    const y0 = baseY + 10;
-    if (fac > 0) return { x: hx + 2, y: y0, w: bladeL, h: 28 };
-    return { x: hx - 2 - bladeL, y: y0, w: bladeL, h: 28 };
+/** Applies a weapon hit (melee swing or arrow) along with the attacker's weapon buffs. */
+function applyWeaponHit(ai, weaponStats, tNow, knockDir) {
+  const at = localState.players[ai];
+  const dIdx = 1 - ai;
+  const def = localState.players[dIdx];
+  weaponStats = { ...weaponStats, damage: AddonCatalog.weaponDamage(weaponStats, weaponStatsForId(selectedWeaponForPlayer(dIdx, def))) };
+  const mult = at.damageMult != null ? at.damageMult : 1;
+  const hp = playerMaxHp(at);
+  const secondWindActive = !!at.secondWind && hp > 0 && (at.health ?? hp) / hp <= SECOND_WIND_HP_THRESHOLD;
+  const secondWindTier = at.secondWindTier || 1;
+  const secondWindMult = secondWindActive
+    ? 1 + SECOND_WIND_DAMAGE_BONUS + Math.max(0, secondWindTier - 1) * SECOND_WIND_STACK_BONUS
+    : 1;
+  let dmg = Math.round(weaponStats.damage * mult * secondWindMult);
+  if (ai === 0 && cheatBlueMeleeBurstHits > 0) {
+    dmg = CHEAT_BLUE_MELEE_BURST_DAMAGE;
+    cheatBlueMeleeBurstHits -= 1;
   }
-  if (!meleeSwordBlit) {
-    const mrs = attacker.meleeRangeScale != null ? attacker.meleeRangeScale : 1;
-    const bladeL = 28 * mrs;
-    const ph = 12;
-    const y0 = baseY + 12;
-    if (fac > 0) {
-      return { x: hx + 2, y: y0, w: bladeL, h: ph };
-    }
-    return { x: hx - 2 - bladeL, y: y0, w: bladeL, h: ph };
+  if (at.echoSlash) {
+    const echoTier = at.echoSlashTier || 1;
+    const echoFrac = ECHO_SLASH_BONUS_FRAC + Math.max(0, echoTier - 1) * ECHO_SLASH_STACK_BONUS_FRAC;
+    dmg += Math.max(1, Math.round(weaponStats.damage * mult * echoFrac));
   }
-  const bl = meleeSwordBlit;
-  const s = Math.max(1.85, 17 / bl.ch) / 13.2;
-  const duel = attacker.meleeRangeScale != null && attacker.meleeRangeScale >= 2 ? 2 : 1;
-  const w = bl.cw * s * duel;
-  const h = bl.ch * s * duel;
-  const handX = hx + fac * 8;
-  const handY = Math.floor(baseY + 20);
-  const ang = (0.52 - swingT) * Math.PI * 0.55;
-  const c = Math.cos(ang);
-  const sn = Math.sin(ang);
-  function worldFromBlade(lx, ly) {
-    const sx = -fac * lx;
-    const sy = ly;
-    return {
-      x: handX + sx * c - sy * sn,
-      y: handY + sx * sn + sy * c,
-    };
+  def.health = clamp(def.health - dmg, 0, playerMaxHp(def));
+  if (at.vampSlash && at.health > 0) {
+    const vampTier = at.vampSlashTier || 1;
+    const healFrac = VAMP_SLASH_HEAL_FRAC + Math.max(0, vampTier - 1) * VAMP_SLASH_STACK_BONUS;
+    at.health = clamp((at.health || 0) + Math.max(1, Math.round(dmg * healFrac)), 0, playerMaxHp(at));
   }
-  const p0 = worldFromBlade(-w, -h * 0.5);
-  const p1 = worldFromBlade(0, -h * 0.5);
-  const p2 = worldFromBlade(0, h * 0.5);
-  const p3 = worldFromBlade(-w, h * 0.5);
-  const xs = [p0.x, p1.x, p2.x, p3.x];
-  const ys = [p0.y, p1.y, p2.y, p3.y];
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-  return { x: minX, y: minY, w: Math.max(0.1, maxX - minX), h: Math.max(0.1, maxY - minY) };
+  if (at.poisonSword) {
+    const tier = at.poisonSwordTier != null ? at.poisonSwordTier : 1;
+    AddonCatalog.applyPoison(def, tNow, POISON_DURATION_MS, POISON_TICK_MS, POISON_TICK_DAMAGE + Math.max(0, tier - 1));
+  }
+  const usesLeft = at.trapSeed && Number.isFinite(at.trapSeedUsesLeft) ? at.trapSeedUsesLeft : 0;
+  if (usesLeft > 0) {
+    at.trapSeedUsesLeft = usesLeft - 1;
+    const tier = at.trapSeedTier || 1;
+    const durMs = TRAP_SEED_SPOT_DURATION_MS + Math.max(0, tier - 1) * 1500;
+    const ground = AddonCatalog.groundBelow(def.x, getPlayerBaseY(def) + PLAYER_BODY_H, currentPlatforms(), PLAYER_BODY_W, FLOOR_Y);
+    const spotY = Math.floor(ground - TRAP_SEED_SPOT_H);
+    localState.projectiles.push({
+      trapSeedSpot: true,
+      spawnedAt: tNow,
+      armedAt: tNow + AddonCatalog.TRAP_ARM_MS,
+      expiresAt: tNow + durMs,
+      x: Math.floor(def.x + (PLAYER_BODY_W - TRAP_SEED_SPOT_W) / 2),
+      y: spotY,
+      w: TRAP_SEED_SPOT_W,
+      h: TRAP_SEED_SPOT_H,
+      vx: 0,
+      vy: 0,
+      target: dIdx,
+      damage: 0,
+    });
+  }
+  // Distance still to travel, so a hit pushes as far as it does online.
+  const push = AddonCatalog.applySnakeHit(at, def, weaponStats, knockDir, tNow);
+  // Rooted fighters can't slide, so a pull moves them at once.
+  if (push * knockDir < 0) {
+    def.x = clampPlayerX(def.x + push);
+    def.knockLeft = 0;
+    at.knockLeft = 0;
+  } else {
+    def.knockLeft = (def.knockLeft || 0) + push;
+    // A Cobra Strike lunge ends when it lands.
+    if (weaponStats.id === "snake" && (at.knockLeft || 0) * knockDir > 0) at.knockLeft = 0;
+  }
 }
 
 /** Once per local tick: melee hits only if blade AABB overlaps defender body. */
@@ -3823,67 +4845,105 @@ function processMeleeSwordHits() {
     if (vA.meleeDealt) continue;
     if (tNow >= vA.attackUntil || tNow < vA.attackStartAt) continue;
     const at = localState.players[ai];
-    const dIdx = 1 - ai;
-    const def = localState.players[dIdx];
-    if ((def.x - at.x) * (at.facing || 1) <= 0) continue;
-    const blade = getMeleeSwordBladeAabb(at, vA, tNow);
-    if (!blade) continue;
-    const defRect = { x: def.x, y: getPlayerBaseY(def), w: PLAYER_BODY_W, h: PLAYER_BODY_H };
-    if (rectsOverlap(blade, defRect)) {
+    const def = localState.players[1 - ai];
+    const swingT = (tNow - vA.attackStartAt) / Math.max(1, vA.swingDurationMs || SWING_DURATION_MS);
+    if (swingT < 0.12 || swingT > 0.62) continue;
+    const stats = weaponStatsForId(selectedWeaponForPlayer(ai, at));
+    AddonCatalog.killSnakesIn(localState.snakes, AddonCatalog.meleeSnakeArea(at, stats, PLAYER_BODY_W, PLAYER_BODY_H), currentPlatforms(), bodyRect(at));
+    if (AddonCatalog.meleeConnects(at, def, stats, PLAYER_BODY_H) && !platformBlocksHit(at, def)) {
       vA.meleeDealt = true;
-      const mult = at.damageMult != null ? at.damageMult : 1;
-      const hp = playerMaxHp(at);
-      const secondWindActive = hp > 0 && (at.health ?? hp) / hp <= SECOND_WIND_HP_THRESHOLD;
-      const secondWindTier = at.secondWindTier || 1;
-      const secondWindMult = secondWindActive
-        ? 1 + SECOND_WIND_DAMAGE_BONUS + Math.max(0, secondWindTier - 1) * SECOND_WIND_STACK_BONUS
-        : 1;
-      const weaponStats = weaponStatsForId(selectedWeaponForPlayer(ai, at));
-      let dmg = Math.round(weaponStats.damage * mult * secondWindMult);
-      if (ai === 0 && cheatBlueMeleeBurstHits > 0) {
-        dmg = CHEAT_BLUE_MELEE_BURST_DAMAGE;
-        cheatBlueMeleeBurstHits -= 1;
-      }
-      if (at.echoSlash) {
-        const echoTier = at.echoSlashTier || 1;
-        const echoFrac = ECHO_SLASH_BONUS_FRAC + Math.max(0, echoTier - 1) * ECHO_SLASH_STACK_BONUS_FRAC;
-        dmg += Math.max(1, Math.round(weaponStats.damage * mult * echoFrac));
-      }
-      def.health = clamp(def.health - dmg, 0, playerMaxHp(def));
-      if (at.vampSlash) {
-        const vampTier = at.vampSlashTier || 1;
-        const healFrac = VAMP_SLASH_HEAL_FRAC + Math.max(0, vampTier - 1) * VAMP_SLASH_STACK_BONUS;
-        at.health = clamp((at.health || 0) + Math.max(1, Math.round(dmg * healFrac)), 0, playerMaxHp(at));
-      }
-      if (at.poisonSword) {
-        def.poisonUntil = Math.max(def.poisonUntil || 0, tNow + POISON_DURATION_MS);
-        def.poisonNextTickAt = tNow + POISON_TICK_MS;
-        const tier = at.poisonSwordTier != null ? at.poisonSwordTier : 1;
-        def.poisonTickDamage = POISON_TICK_DAMAGE + Math.max(0, tier - 1);
-      }
-      if (at.trapSeed) {
-        const usesLeft = Number.isFinite(at.trapSeedUsesLeft) ? at.trapSeedUsesLeft : 0;
-        if (usesLeft <= 0) continue;
-        at.trapSeedUsesLeft = usesLeft - 1;
-        const tier = at.trapSeedTier || 1;
-        const durMs = TRAP_SEED_SPOT_DURATION_MS + Math.max(0, tier - 1) * 1500;
-        const spotY = Math.floor(getPlayerBaseY(def) + PLAYER_BODY_H - TRAP_SEED_SPOT_H);
-        localState.projectiles.push({
-          trapSeedSpot: true,
-          spawnedAt: tNow,
-          expiresAt: tNow + durMs,
-          x: Math.floor(def.x + (PLAYER_BODY_W - TRAP_SEED_SPOT_W) / 2),
-          y: spotY,
-          w: TRAP_SEED_SPOT_W,
-          h: TRAP_SEED_SPOT_H,
-          vx: 0,
-          vy: 0,
-          target: dIdx,
-          damage: 0,
-        });
-      }
-      def.vx = (def.x >= at.x ? 1 : -1) * weaponStats.knockback;
+      applyWeaponHit(ai, stats, tNow, at.facing || 1);
     }
+  }
+}
+
+function fireArrow(idx, heldMs = 0) {
+  const p = localState.players[idx];
+  const shooter = { x: p.x, y: getPlayerBaseY(p), facing: p.facing, character: selectedCharacterForRender(idx, p), buffStacks: p.buffStacks };
+  for (const arrow of AddonCatalog.createVolley(shooter, idx, PLAYER_BODY_W, heldMs)) {
+    localState.projectiles.push({ ...arrow, target: 1 - idx });
+  }
+}
+
+function hasBow(idx) {
+  // The server reports "sword" until our first input arrives, so trust the local pick.
+  if (mode === "online" && idx === playerIndex) return selectedOnlineLoadout.weapon === "bow";
+  return selectedWeaponForPlayer(idx, localState.players[idx]) === "bow";
+}
+
+function canChargeBow(idx) {
+  return Date.now() >= (visualState[idx].nextMeleeAt || 0) && !actionsBlocked(idx);
+}
+
+/** Bow users draw on press and shoot on release; other weapons swing on press. */
+function pressAttack(idx) {
+  if (!hasBow(idx)) {
+    doMelee(idx);
+    return;
+  }
+  if (Date.now() < roundLockUntil || localState.buffPickActive || !canChargeBow(idx)) return;
+  visualState[idx].bowChargeStart = Date.now();
+}
+
+function releaseAttack(idx) {
+  const v = visualState[idx];
+  if (!v.bowChargeStart) return;
+  const heldMs = Date.now() - v.bowChargeStart;
+  v.bowChargeStart = 0;
+  doMelee(idx, heldMs);
+}
+
+function pressOnlineAttack(controls) {
+  if (!hasBow(playerIndex)) {
+    if (triggerSwing(playerIndex)) socket.emit("match:input", onlineInputPayload("melee", controls));
+    return;
+  }
+  if (!canChargeBow(playerIndex)) return;
+  visualState[playerIndex].bowChargeStart = Date.now();
+  socket.emit("match:input", onlineInputPayload("bowChargeStart", controls));
+}
+
+function releaseOnlineAttack(controls) {
+  const v = visualState[playerIndex];
+  if (!v?.bowChargeStart) return;
+  v.bowChargeStart = 0;
+  if (onlineIntermissionActive()) return;
+  triggerSwing(playerIndex);
+  socket.emit("match:input", onlineInputPayload("melee", controls));
+}
+
+function pressOnlineOrb(controls) {
+  const me = localState.players[playerIndex];
+  if (!me || onlineIntermissionActive() || actionsBlocked(playerIndex)) return;
+  if (playerOrbAmmoDisplay(me) <= 0 || orbOnCooldown(me)) return;
+  visualState[playerIndex].charging = true;
+  visualState[playerIndex].chargeKeyDownAt = Date.now();
+  socket.emit("match:input", onlineInputPayload("chargeStart", controls));
+}
+
+function releaseOnlineOrb(controls) {
+  if (onlineIntermissionActive()) return;
+  visualState[playerIndex].charging = false;
+  socket.emit("match:input", onlineInputPayload("chargeRelease", controls));
+}
+
+/** Arrows fly until they hit the opponent, a platform, or the edge of the map. */
+function updateArrow(shot) {
+  const target = localState.players[shot.target];
+  const contact = AddonCatalog.stepArrow(shot, bodyRect(target), currentPlatforms());
+  if (contact !== "platform" && AddonCatalog.shootSnake(localState.snakes, shot, bodyRect(target))) {
+    shot.dead = true;
+  } else if (contact === "target") {
+    applyWeaponHit(shot.shooterIdx, { ...weaponStatsForId("bow"), damage: shot.damage }, Date.now(), shot.vx >= 0 ? 1 : -1);
+    if (shot.burnDamage) {
+      const now = Date.now();
+      if ((target.burnUntil || 0) > now) target.burnUntil = Math.max(target.burnUntil, now + BURN_DURATION_MS);
+      else applyBurnToPlayer(target, now);
+      target.burnTickDamage = shot.burnDamage;
+    }
+    shot.dead = true;
+  } else if (contact === "platform" || shot.x + shot.w < 0 || shot.x > VIEW_W) {
+    shot.dead = true;
   }
 }
 
@@ -3898,9 +4958,10 @@ function processFireBreathDamage() {
       at.fireNextDamageAt = now;
     }
     const flame = fireBreathRectForPlayer(at);
-    const defRect = { x: def.x, y: getPlayerBaseY(def), w: PLAYER_BODY_W, h: PLAYER_BODY_H };
+    AddonCatalog.killSnakesIn(localState.snakes, flame, currentPlatforms(), bodyRect(at));
+    const burning = rectsOverlap(flame, bodyRect(def)) && !platformBlocksHit(at, def);
     while (at.fireNextDamageAt <= now) {
-      if (rectsOverlap(flame, defRect)) {
+      if (burning) {
         const heldMs = Math.max(0, at.fireNextDamageAt - (at.fireStartAt || at.fireNextDamageAt));
         const tierBonus = ((at.fireBreathTier || 1) - 1) * 2;
         const dmg = FIRE_BREATH_BASE_DAMAGE + Math.floor(heldMs / 1000) + tierBonus;
@@ -3914,20 +4975,17 @@ function processFireBreathDamage() {
 function processPoisonDamage() {
   const now = Date.now();
   for (const p of localState.players) {
-    if (!p || (p.poisonUntil || 0) <= now) continue;
-    if (!p.poisonNextTickAt || p.poisonNextTickAt < now - POISON_TICK_MS * 3) {
-      p.poisonNextTickAt = now;
-    }
-    while (p.poisonNextTickAt <= now && p.poisonNextTickAt <= (p.poisonUntil || 0)) {
+    if (!p) continue;
+    for (let i = AddonCatalog.takeDueTicks(p, "poison", now, POISON_TICK_MS); i > 0; i -= 1) {
       const tickDmg = p.poisonTickDamage != null ? p.poisonTickDamage : POISON_TICK_DAMAGE;
       p.health = clamp(p.health - tickDmg, 0, playerMaxHp(p));
-      p.poisonNextTickAt += POISON_TICK_MS;
     }
   }
 }
 
 function applyBurnToPlayer(p, now = Date.now()) {
   if (!p) return;
+  p.burnTickDamage = BURN_TICK_DAMAGE;
   p.burnUntil = Math.max(p.burnUntil || 0, now + BURN_DURATION_MS);
   p.burnNextTickAt = now + BURN_TICK_MS;
 }
@@ -3935,13 +4993,9 @@ function applyBurnToPlayer(p, now = Date.now()) {
 function processBurnDamage() {
   const now = Date.now();
   for (const p of localState.players) {
-    if (!p || (p.burnUntil || 0) <= now) continue;
-    if (!p.burnNextTickAt || p.burnNextTickAt < now - BURN_TICK_MS * 3) {
-      p.burnNextTickAt = now;
-    }
-    while (p.burnNextTickAt <= now && p.burnNextTickAt <= (p.burnUntil || 0)) {
-      p.health = clamp(p.health - BURN_TICK_DAMAGE, 0, playerMaxHp(p));
-      p.burnNextTickAt += BURN_TICK_MS;
+    if (!p) continue;
+    for (let i = AddonCatalog.takeDueTicks(p, "burn", now, BURN_TICK_MS); i > 0; i -= 1) {
+      p.health = clamp(p.health - (p.burnTickDamage || BURN_TICK_DAMAGE), 0, playerMaxHp(p));
     }
   }
 }
@@ -3953,7 +5007,7 @@ function spawnFireBreathBurst(attackerIdx) {
   const fac = attacker.facing >= 0 ? 1 : -1;
   const baseY = getPlayerBaseY(attacker);
   const cy = baseY + Math.floor(PLAYER_BODY_H * 0.42) - FIRE_BURST_H / 2;
-  const baseX = fac > 0 ? attacker.x + PLAYER_BODY_W : attacker.x - FIRE_BURST_W;
+  const baseX = AddonCatalog.fireBoltX(attacker.x, fac, PLAYER_BODY_W, FIRE_BURST_W);
   localState.projectiles.push({
     fireBurst: true,
     spawnedAt: Date.now(),
@@ -3971,29 +5025,32 @@ function spawnFireBreathBurst(attackerIdx) {
 }
 
 function tryJump(idx, code) {
+  if (localState.crownCeremony || localState.suplex || localGamePaused() || Date.now() < roundLockUntil) return;
   const p = localState.players[idx];
-  if ((p.freezeRootUntil || 0) > Date.now()) return;
+  if ((p.freezeRootUntil || 0) > Date.now() || AddonCatalog.isStunned(p, Date.now()) || AddonCatalog.isCoiled(p, Date.now())) return;
   const now = performance.now();
   const prev = keyTimes.get(code) || 0;
   keyTimes.set(code, now);
   const boosted = now - prev < 260;
-  const jumpMult = visualState[idx].charging ? CHARGE_JUMP_HEIGHT_MULT : 1;
   if (p.infiniteJumps) {
     const jm = 1 + 0.06 * (p.skyJumpStacks || 0);
-    p.vy = JUMP_VELOCITY * jm * (boosted ? 1.12 : 1) * jumpMult;
+    p.vy = JUMP_VELOCITY * jm * (boosted ? 1.12 : 1);
+    p.jumpedSinceLanding = true;
     p.onGround = false;
     p.jumpsUsed = Math.min(p.jumpsUsed + 1, 9);
     return;
   }
   if (p.onGround || p.jumpsUsed < 2) {
-    p.vy = JUMP_VELOCITY * (boosted ? 1.12 : 1) * jumpMult;
+    p.vy = JUMP_VELOCITY * (boosted ? 1.12 : 1);
+    p.jumpedSinceLanding = true;
     p.onGround = false;
     p.jumpsUsed += 1;
   }
 }
 
-function doMelee(attackerIdx) {
-  if (playerInEnemyFire(attackerIdx)) return false;
+function doMelee(attackerIdx, heldMs = 0) {
+  if (localState.crownCeremony || localGamePaused() || Date.now() < roundLockUntil) return false;
+  if (actionsBlocked(attackerIdx)) return false;
   const attacker = localState.players[attackerIdx];
   const t0 = Date.now();
   const weaponStats = weaponStatsForId(selectedWeaponForPlayer(attackerIdx, attacker));
@@ -4001,16 +5058,25 @@ function doMelee(attackerIdx) {
   const cooldownMs = Math.max(MIN_MELEE_COOLDOWN_MS, Math.round(weaponStats.cooldownMs * cdMult));
   const v = visualState[attackerIdx];
   if (cooldownMs > 0 && t0 < (v.nextMeleeAt || 0)) return false;
-  const dur = Math.round(weaponStats.swingDurationMs * (attacker.meleeSwingScale != null ? attacker.meleeSwingScale : 1));
+  const isBow = weaponStats.id === "bow";
+  if (isBow && (t0 < roundLockUntil || localState.buffPickActive)) return false;
+  const swingScale = !isBow && attacker.meleeSwingScale != null ? attacker.meleeSwingScale : 1;
+  const dur = Math.round(weaponStats.swingDurationMs * swingScale);
   visualState[attackerIdx].attackStartAt = t0;
   visualState[attackerIdx].attackUntil = t0 + dur;
   visualState[attackerIdx].swingDurationMs = dur;
-  visualState[attackerIdx].meleeDealt = false;
-  visualState[attackerIdx].nextMeleeAt = t0 + (weaponStats.id === "staff" ? dur + cooldownMs : cooldownMs);
+  visualState[attackerIdx].meleeDealt = isBow;
+  if (isBow) fireArrow(attackerIdx, heldMs);
+  attacker.knockLeft = (attacker.knockLeft || 0) + AddonCatalog.cobraStrikeDistance(attacker, localState.players[1 - attackerIdx], weaponStats, PLAYER_BODY_H, t0);
+  const spit = AddonCatalog.createVenomSpit(attacker, weaponStats, PLAYER_BODY_W, t0);
+  if (spit) localState.projectiles.push({ ...spit, target: 1 - attackerIdx });
+  v.meleeCooldownMs = cooldownMs;
+  visualState[attackerIdx].nextMeleeAt = t0 + v.meleeCooldownMs;
   return true;
 }
 
 function triggerSwing(idx) {
+  if (localState.crownCeremony) return false;
   const p = localState.players[idx];
   const t0 = Date.now();
   const weaponStats = weaponStatsForId(selectedWeaponForPlayer(idx, p));
@@ -4023,7 +5089,8 @@ function triggerSwing(idx) {
   visualState[idx].attackUntil = t0 + dur;
   visualState[idx].swingDurationMs = dur;
   visualState[idx].meleeDealt = false;
-  visualState[idx].nextMeleeAt = t0 + (weaponStats.id === "staff" ? dur + cooldownMs : cooldownMs);
+  v.meleeCooldownMs = cooldownMs;
+  visualState[idx].nextMeleeAt = t0 + v.meleeCooldownMs;
   return true;
 }
 
@@ -4045,12 +5112,12 @@ function computeChargedShot(heldMs) {
  */
 function fireProjectile(attackerIdx, override = null) {
   if (Date.now() < roundLockUntil) return;
-  if (playerInEnemyFire(attackerIdx)) return;
+  if (actionsBlocked(attackerIdx)) return;
   const attacker = localState.players[attackerIdx];
   const orbCost = 1;
   const ammoMax = playerAmmoMax(attacker);
   const ammo = attacker.orbAmmo != null ? attacker.orbAmmo : ammoMax;
-  if (ammo < orbCost) return;
+  if (ammo < orbCost || orbOnCooldown(attacker)) return;
   let damage;
   let w;
   let h;
@@ -4077,12 +5144,12 @@ function fireProjectile(attackerIdx, override = null) {
   }
   const mult = attacker.damageMult != null ? attacker.damageMult : 1;
   const hp = playerMaxHp(attacker);
-  const secondWindActive = hp > 0 && (attacker.health ?? hp) / hp <= SECOND_WIND_HP_THRESHOLD;
+  const secondWindActive = !!attacker.secondWind && hp > 0 && (attacker.health ?? hp) / hp <= SECOND_WIND_HP_THRESHOLD;
   const secondWindTier = attacker.secondWindTier || 1;
   const secondWindMult = secondWindActive
     ? 1 + SECOND_WIND_DAMAGE_BONUS + Math.max(0, secondWindTier - 1) * SECOND_WIND_STACK_BONUS
     : 1;
-  const instBonus = attacker.instantMaxCharge ? attacker.instantChargeBonusDmg || 0 : 0;
+  const instBonus = (attacker.instantMaxCharge ? attacker.instantChargeBonusDmg || 0 : 0) + AddonCatalog.infiniteAmmoBonus(attacker);
   const dmg = Math.round(damage * mult * secondWindMult) + instBonus;
   const freezeBonus = attacker.freezeRootBonusMs || 0;
   const freezeTriangleUntil = attacker.freezeShot ? Date.now() + FREEZE_HIT_ROOT_MS + freezeBonus : 0;
@@ -4092,7 +5159,8 @@ function fireProjectile(attackerIdx, override = null) {
   const target = attackerIdx === 0 ? 1 : 0;
   const pushShot = (vx, vy, xOffset = 0, delayMs = 0) => {
     localState.projectiles.push({
-      x: baseX + xOffset,
+      // Keep shots spawned near a wall on screen.
+      x: clamp(baseX + xOffset, 0, VIEW_W - w),
       y: cy,
       w,
       h,
@@ -4114,8 +5182,9 @@ function fireProjectile(attackerIdx, override = null) {
     const dir = attacker.facing >= 0 ? 1 : -1;
     pushShot(attacker.facing * speed, 0, -dir * FREEZE_TRAIL_ORB_OFFSET);
   }
-  attacker.orbAmmo = ammo - orbCost;
+  if (!attacker.infiniteAmmo) attacker.orbAmmo = ammo - orbCost;
   attacker.lastShotAt = Date.now();
+  attacker.orbReadyAt = attacker.lastShotAt + ORB_COOLDOWN_MS;
   visualState[attackerIdx].shootFlashUntil = Date.now() + 120;
 }
 
@@ -4125,6 +5194,19 @@ function resetInputState() {
   clearTouchPad(touchPads[1]);
   visualState[0].charging = false;
   visualState[1].charging = false;
+  if (mode !== "online") {
+    stopFireBreathLocal(0);
+    stopFireBreathLocal(1);
+  }
+  if (mode === "online" && socket && roomId) {
+    socket.emit("match:input", onlineInputPayload("cancel", {}));
+  }
+  clearBowCharges();
+}
+
+function clearBowCharges() {
+  visualState[0].bowChargeStart = 0;
+  visualState[1].bowChargeStart = 0;
 }
 
 function clearCombatBuffsFromPlayers() {
@@ -4144,10 +5226,15 @@ function clearCombatBuffsFromPlayers() {
     delete p.freezeShot;
     delete p.groundPound;
     delete p.teleport;
+    delete p.suplex;
+    delete p.suplexReadyAt;
     delete p.poisonSword;
     delete p.groundPoundUsesLeft;
     delete p.teleportUsesLeft;
     delete p.freezeRootUntil;
+    delete p.coilUntil;
+    delete p.coilReadyAt;
+    delete p.stunUntil;
     delete p.fireStartAt;
     delete p.fireNextDamageAt;
     delete p.fireCooldownUntil;
@@ -4202,6 +5289,7 @@ function clearCombatBuffsFromPlayers() {
     delete p.lastStandTier;
     delete p.lastStandUsedRound;
     delete p.cardLoadout;
+    delete p.buffStacks;
     delete p.meleeCooldownMult;
   }
 }
@@ -4323,7 +5411,8 @@ function onFireBreathBindKeydown(e) {
   e.preventDefault();
   e.stopPropagation();
   const code = e.code;
-  if (!code || code === "Escape") return;
+  // Ignore held keys so one press can't fill two prompts in a row.
+  if (!code || code === "Escape" || e.repeat) return;
   if (fireBindState.online) {
     keyBindings.online.fire = code;
   } else if (fireBindState.playerIdx === 0) {
@@ -4378,7 +5467,8 @@ function onGroundPoundBindKeydown(e) {
   e.preventDefault();
   e.stopPropagation();
   const code = e.code;
-  if (!code || code === "Escape") return;
+  // Ignore held keys so one press can't fill two prompts in a row.
+  if (!code || code === "Escape" || e.repeat) return;
   if (groundPoundBindState.online) {
     keyBindings.online.groundPound = code;
   } else if (groundPoundBindState.playerIdx === 0) {
@@ -4398,7 +5488,7 @@ function groundedLayerY(p) {
 
 function triggerGroundPoundLocal(attackerIdx) {
   if (Date.now() < roundLockUntil) return false;
-  if (playerInEnemyFire(attackerIdx)) return false;
+  if (actionsBlocked(attackerIdx)) return false;
   const attacker = localState.players[attackerIdx];
   if (!attacker?.groundPound) return false;
   const usesLeft = Number.isFinite(attacker.groundPoundUsesLeft) ? attacker.groundPoundUsesLeft : 0;
@@ -4408,6 +5498,7 @@ function triggerGroundPoundLocal(attackerIdx) {
   const defender = localState.players[1 - attackerIdx];
   const atkLayer = groundedLayerY(attacker);
   const defLayer = groundedLayerY(defender);
+  AddonCatalog.poundSnakes(localState.snakes, atkLayer);
   if (atkLayer == null || defLayer == null || Math.abs(atkLayer - defLayer) > GROUND_POUND_LAYER_EPSILON) {
     return true;
   }
@@ -4434,25 +5525,26 @@ function renderTeleportBindPrompt(message = "") {
   clearArcadeExtra();
   arcadeActionsEl.classList.remove("arcade-actions--char-pick");
   arcadeCardEl?.classList.remove("arcade-card--wide", "arcade-card--carousel");
-  stepLabelEl.textContent = "Teleport";
-  arcadeTitleEl.textContent = "Map Teleport";
-  arcadeTextEl.textContent = "Press the key you want to use for Teleport. The round is paused until you choose a key.";
+  const name = BUFF_DEFS[teleportBindState.ability].name;
+  stepLabelEl.textContent = name;
+  arcadeTitleEl.textContent = `Map ${name}`;
+  arcadeTextEl.textContent = `Press the key you want to use for ${name}. The round is paused until you choose a key.`;
   arcadeActionsEl.innerHTML = "";
   if (arcadeExtraEl) {
     arcadeExtraEl.innerHTML = message
       ? `<p class="bind-hint">${escapeHtml(message)}</p>`
-      : `<p class="bind-muted">Press any key—even one you already use for move, jump, melee, orb, Fire Breath, or Ground Pound.</p>`;
+      : `<p class="bind-muted">Press any key—even one you already use for move, jump, melee, orb, or Fire Breath.</p>`;
   }
   overlayEl.classList.remove("hidden");
 }
 
-function startTeleportKeyBind(playerIdx, online = false, onDone = null) {
+function startTeleportKeyBind(playerIdx, online = false, onDone = null, ability = "teleport") {
   if (touchState.enabled) {
     if (typeof onDone === "function") onDone();
     return;
   }
   if (teleportBindState.active || fireBindState.active || groundPoundBindState.active) return;
-  teleportBindState = { active: true, playerIdx, online, onDone };
+  teleportBindState = { active: true, playerIdx, online, onDone, ability };
   renderTeleportBindPrompt();
   window.addEventListener("keydown", onTeleportBindKeydown, true);
 }
@@ -4462,40 +5554,69 @@ function onTeleportBindKeydown(e) {
   e.preventDefault();
   e.stopPropagation();
   const code = e.code;
-  if (!code || code === "Escape") return;
-  if (teleportBindState.online) {
-    keyBindings.online.teleport = code;
-  } else if (teleportBindState.playerIdx === 0) {
-    keyBindings.p0.teleport = code;
-  } else {
-    keyBindings.p1.teleport = code;
-  }
+  // Ignore held keys so one press can't fill two prompts in a row.
+  if (!code || code === "Escape" || e.repeat) return;
+  const { ability, online, playerIdx } = teleportBindState;
+  keyBindings[online ? "online" : `p${playerIdx}`][ability] = code;
   saveKeyBindings();
-  showBanner(`Teleport mapped to ${formatKeyLabel(code)}`, 2200);
+  showBanner(`${BUFF_DEFS[ability].name} mapped to ${formatKeyLabel(code)}`, 2200);
   finishTeleportKeyBind();
+}
+
+function suplexMissHint(p, now) {
+  if (now >= (p.suplexReadyAt || 0) && now >= (p.freezeRootUntil || 0)) showBanner("Get closer to suplex", 800);
+}
+
+function triggerSuplexLocal(idx) {
+  const now = Date.now();
+  const [attacker, victim] = [localState.players[idx], localState.players[1 - idx]];
+  if (!attacker?.suplex || now < roundLockUntil || localState.buffPickActive || localState.crownCeremony) return false;
+  if (actionsBlocked(idx)) return false;
+  if (!AddonCatalog.canSuplex(attacker, victim, PLAYER_BODY_H, now) || platformBlocksHit(attacker, victim)) {
+    if (!(mode === "single" && idx === 1)) suplexMissHint(attacker, now);
+    return false;
+  }
+  const world = { bodyW: PLAYER_BODY_W, bodyH: PLAYER_BODY_H, floorY: FLOOR_Y, clampX: clampPlayerX };
+  localState.suplex = AddonCatalog.createSuplex(idx, attacker, victim, currentPlatforms(), world, now);
+  clearBowCharges();
+  localState.players.forEach((p, i) => {
+    stopFireBreathLocal(i);
+    p.jumpedSinceLanding = false;
+    p.coilUntil = 0;
+    p.knockLeft = 0;
+    visualState[i].charging = false;
+    visualState[i].meleeDealt = true;
+  });
+  return true;
+}
+
+function pressOnlineSuplex(controls) {
+  const me = localState.players[playerIndex];
+  const enemy = localState.players[1 - playerIndex];
+  if (!me?.suplex || !enemy || onlineIntermissionActive() || actionsBlocked(playerIndex)) return;
+  if (!AddonCatalog.canSuplex(me, enemy, PLAYER_BODY_H, Date.now()) || platformBlocksHit(me, enemy)) suplexMissHint(me, Date.now());
+  // The server decides, since positions here can be a moment old.
+  socket.emit("match:input", onlineInputPayload("suplex", controls));
 }
 
 function triggerTeleportLocal(attackerIdx) {
   if (Date.now() < roundLockUntil) return false;
-  if (playerInEnemyFire(attackerIdx)) return false;
+  if (actionsBlocked(attackerIdx)) return false;
   const attacker = localState.players[attackerIdx];
   if (!attacker?.teleport) return false;
   const usesLeft = Number.isFinite(attacker.teleportUsesLeft) ? attacker.teleportUsesLeft : 0;
   if (usesLeft <= 0) return false;
   const enemy = localState.players[1 - attackerIdx];
-  const dir = enemy.facing || (enemy.x >= attacker.x ? 1 : -1);
-  const targetX = clampPlayerX(enemy.x - dir * (PLAYER_BODY_W + 10));
   attacker.teleportUsesLeft = usesLeft - 1;
-  attacker.x = targetX;
-  attacker.y = enemy.y;
-  attacker.vx = 0;
+  attacker.knockLeft = 0;
+  AddonCatalog.placeBehind(attacker, enemy, PLAYER_BODY_W, clampPlayerX);
   return true;
 }
 
 function startFireBreathLocal(idx) {
   const p = localState.players[idx];
   if (!p?.fireBreath || p.fireBreathing || Date.now() < roundLockUntil) return;
-  if (playerInEnemyFire(idx)) return;
+  if (actionsBlocked(idx)) return;
   const now = Date.now();
   if ((p.fireCooldownUntil || 0) > now) return;
   p.fireBreathing = true;
@@ -4520,6 +5641,10 @@ function stopFireBreathLocal(idx, shootOnRelease = false) {
 let buffAutoPickTimer = null;
 let buffPickGateTimer = null;
 let pendingBuffReplace = null;
+let buffPicker = null;
+/** The shortcuts double as movement keys, so ignore them briefly after the picker opens. */
+const BUFF_SHORTCUT_DELAY_MS = 800;
+let buffShortcutsAt = 0;
 
 function ensurePlayerCardLoadout(p) {
   if (!Array.isArray(p.cardLoadout)) p.cardLoadout = [];
@@ -4527,6 +5652,7 @@ function ensurePlayerCardLoadout(p) {
 }
 
 function removeBuffEffectsFromPlayer(p, buffId) {
+  AddonCatalog.clearBuffStacks(p, buffId);
   if (buffId === "triple") {
     delete p.burstCount;
   } else if (buffId === "tank") {
@@ -4538,7 +5664,11 @@ function removeBuffEffectsFromPlayer(p, buffId) {
     delete p.infiniteJumps;
     delete p.skyJumpStacks;
   } else if (buffId === "infiniteAmmo") {
+    delete p.infiniteAmmo;
     delete p.maxAmmo;
+  } else if (buffId === "suplex") {
+    delete p.suplex;
+    delete p.suplexReadyAt;
   } else if (buffId === "instantMaxCharge") {
     delete p.instantMaxCharge;
     delete p.instantChargeBonusDmg;
@@ -4630,8 +5760,38 @@ function removeBuffEffectsFromPlayer(p, buffId) {
     delete p.lastStandTier;
     delete p.lastStandUsedRound;
   }
-  delete p.meleeCooldownMult;
+  p.meleeCooldownMult = AddonCatalog.stackCooldownMult(p);
 }
+
+/** What one more stack of an owned power adds. */
+const BUFF_STACK_TEXT = {
+  triple: "+1 orb per shot",
+  tank: "+75 max HP",
+  power: "+35% damage",
+  infiniteJumps: "Jump a little higher",
+  infiniteAmmo: `+${AddonCatalog.INFINITE_AMMO_STACK_DAMAGE} orb damage`,
+  instantMaxCharge: "+4 orb damage",
+  meleeLong: "Even longer melee reach",
+  fireBreath: "+2 fire damage per tick",
+  freeze: "Freeze lasts 0.6s longer",
+  groundPound: "+1 Ground Pound per round",
+  teleport: "+1 Teleport per round",
+  poisonSword: "+1 poison damage per second",
+  vampSlash: "Heal 10% more of your melee damage",
+  heavyLanding: "+4 landing damage",
+  secondWind: "+10% speed and damage at low HP",
+  ricochetOrb: "+1 orb bounce",
+  trapSeed: "+1 seed per round, and seeds last longer",
+  echoSlash: "+15% echo damage",
+  multiShot: "+1 more arrow per shot",
+  quickDraw: "Bow charges another 50% faster",
+  fireArrows: "Burning does 50% more damage",
+  homingArrows: "Arrows curve more sharply",
+  venomSpit: "Venom hits harder and flies farther",
+  constrict: "Coils hold longer and come back sooner",
+  toxicFangs: "+1 poison damage a second",
+  cobraStrike: "Lunge farther",
+};
 
 function buffIcon(id) {
   return BUFF_DEFS[id]?.icon || "🃏";
@@ -4642,6 +5802,7 @@ function buffIcon(id) {
  * @returns {boolean} false if the pick is invalid (e.g. Fire Breath without Dragon)
  */
 function applyOrUpgradeBuffToPlayer(L, loserIdx, buffId, replaceBuffId = null) {
+  if (!AddonCatalog.weaponBuffAllowed(buffId, hasBow(loserIdx) ? "bow" : selectedWeaponForPlayer(loserIdx, L))) return { ok: false, reason: "wrong_weapon" };
   const loadout = ensurePlayerCardLoadout(L);
   const hadBuff = loadout.includes(buffId);
   if (!hadBuff && loadout.length >= CARD_LOADOUT_MAX) {
@@ -4674,8 +5835,11 @@ function applyOrUpgradeBuffToPlayer(L, loserIdx, buffId, replaceBuffId = null) {
       L.infiniteJumps = true;
     }
   } else if (buffId === "infiniteAmmo") {
-    L.maxAmmo = Math.max(1, (L.maxAmmo || ORB_AMMO_PER_ROUND) + 1);
-    L.orbAmmo = Math.min(playerAmmoMax(L), (L.orbAmmo != null ? L.orbAmmo : 0) + 1);
+    L.infiniteAmmo = true;
+    L.orbAmmo = playerAmmoMax(L);
+  } else if (buffId === "suplex") {
+    L.suplex = true;
+    L.suplexReadyAt = 0;
   } else if (buffId === "instantMaxCharge") {
     if (L.instantMaxCharge) {
       L.instantChargeBonusDmg = (L.instantChargeBonusDmg || 0) + 4;
@@ -4683,8 +5847,9 @@ function applyOrUpgradeBuffToPlayer(L, loserIdx, buffId, replaceBuffId = null) {
       L.instantMaxCharge = true;
     }
   } else if (buffId === "meleeLong") {
-    L.meleeRangeScale = (L.meleeRangeScale != null ? L.meleeRangeScale : 1) * 2;
-    L.meleeSwingScale = (L.meleeSwingScale != null ? L.meleeSwingScale : 1) * 2;
+    // 2x reach on the first pick, then +1x per stack without slowing the swing further.
+    L.meleeRangeScale = (L.meleeRangeScale != null ? L.meleeRangeScale : 1) + 1;
+    L.meleeSwingScale = 2;
   } else if (buffId === "freeze") {
     if (L.freezeShot) {
       L.freezeRootBonusMs = (L.freezeRootBonusMs || 0) + 600;
@@ -4801,13 +5966,14 @@ function applyOrUpgradeBuffToPlayer(L, loserIdx, buffId, replaceBuffId = null) {
   } else if (buffId === "lastStand") {
     L.lastStandTier = (L.lastStandTier || 0) + 1;
     L.lastStandUsedRound = false;
+  } else if (AddonCatalog.BOW_BUFFS.includes(buffId) || AddonCatalog.SNAKE_BUFFS.includes(buffId)) {
+    // Tracked only through buffStacks.
   } else {
     return { ok: false, reason: "invalid" };
   }
-  if (hadBuff) {
-    const cur = L.meleeCooldownMult != null ? L.meleeCooldownMult : 1;
-    L.meleeCooldownMult = Math.max(0.2, cur * STACK_COOLDOWN_REDUCTION_MULT);
-  } else {
+  AddonCatalog.addBuffStack(L, buffId);
+  L.meleeCooldownMult = AddonCatalog.stackCooldownMult(L);
+  if (!hadBuff) {
     ensurePlayerCardLoadout(L).push(buffId);
   }
   return { ok: true };
@@ -4890,9 +6056,11 @@ function applyBuffChoice(buffId, fromTimer = false) {
   const W = localState.players[win];
   healPlayerToCap(W);
   const replaceBuffId = pendingBuffReplace?.buffId === buffId ? pendingBuffReplace.replaceBuffId || null : null;
-  const needFireBind = buffId === "fireBreath" && !L.fireBreath;
-  const needGroundPoundBind = buffId === "groundPound" && !L.groundPound;
-  const needTeleportBind = buffId === "teleport" && !L.teleport;
+  const human = !(mode === "single" && loser === 1);
+  const needFireBind = human && buffId === "fireBreath" && !L.fireBreath;
+  const needGroundPoundBind = human && buffId === "groundPound" && !L.groundPound;
+  const needTeleportBind = human && buffId === "teleport" && !L.teleport;
+  const needSuplexBind = human && buffId === "suplex" && !L.suplex;
   const result = applyOrUpgradeBuffToPlayer(L, loser, buffId, replaceBuffId);
   if (!result.ok) {
     if (result.reason === "dragon_only") showBanner("Fire Breath is Dragon-only", 1400);
@@ -4908,6 +6076,8 @@ function applyBuffChoice(buffId, fromTimer = false) {
   hideBuffPickOverlay();
   const finishIntermission = () => {
     startLocalRoundCountdown();
+    // The bot can finish picking while settings are open.
+    if (settingsDrawerEl.classList.contains("open")) pauseLocalGame();
     localState.players[0].chargeStartAt = 0;
     localState.players[1].chargeStartAt = 0;
     visualState[0].charging = false;
@@ -4919,6 +6089,10 @@ function applyBuffChoice(buffId, fromTimer = false) {
   }
   if (needGroundPoundBind) {
     startGroundPoundKeyBind(loser, false, finishIntermission);
+    return;
+  }
+  if (needSuplexBind) {
+    startTeleportKeyBind(loser, false, finishIntermission, "suplex");
     return;
   }
   if (needTeleportBind) {
@@ -4937,12 +6111,14 @@ function showBuffReplaceChoices(loserIdx, pickedBuffId) {
   const owned = ensurePlayerCardLoadout(p);
   if (!btnWrap || !wrap || owned.length === 0) return;
   if (title) title.textContent = `Replace a card for ${BUFF_DEFS[pickedBuffId]?.name || "new card"}`;
-  if (sub) sub.textContent = "Loadout full (8/8). Swipe to a card, then Replace.";
+  if (sub) sub.textContent = isTouchDevice
+    ? "Loadout full (8/8). Swipe to a card, then Replace."
+    : "Loadout full (8/8). Swipe or use the arrow keys, then press Enter to replace or Esc to cancel.";
   btnWrap.innerHTML = "";
   btnWrap.classList.add("buff-pick-buttons--swipe");
   const options = owned.map((id) => ({
     id,
-    label: BUFF_DEFS[id]?.name || id,
+    label: (BUFF_DEFS[id]?.name || id) + (AddonCatalog.buffStacks(p, id) > 1 ? ` ×${AddonCatalog.buffStacks(p, id)}` : ""),
     enabled: true,
     desc: BUFF_DEFS[id]?.desc || "",
   }));
@@ -4971,6 +6147,7 @@ function showBuffReplaceChoices(loserIdx, pickedBuffId) {
   cancel.setAttribute("data-replace-cancel", "1");
   cancel.textContent = "Cancel";
   picker.actions.insertBefore(cancel, picker.choose);
+  buffPicker = picker;
   btnWrap.appendChild(picker.root);
   wrap.classList.remove("hidden");
 }
@@ -4994,18 +6171,34 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
   if (btnWrap) {
     btnWrap.innerHTML = "";
     btnWrap.classList.add("buff-pick-buttons--swipe");
-    const options = triplet.map((id, i) => ({
-      id,
-      label: BUFF_DEFS[id]?.name || id,
-      enabled: viewerMayChooseBuff(),
-      desc: BUFF_DEFS[id]?.desc || "",
-      keys: keyRows[i],
-    }));
+    const owner = localState.players[loserIdx];
+    const options = triplet.map((id, i) => {
+      const owned = ensurePlayerCardLoadout(owner).includes(id) ? Math.max(1, AddonCatalog.buffStacks(owner, id)) : 0;
+      const base = BUFF_DEFS[id]?.desc || "";
+      let desc = base;
+      if (owned) {
+        const gain =
+          id === "suplex"
+            ? `Suplex damage goes up to ${AddonCatalog.suplexDamage(owner) + AddonCatalog.SUPLEX_STACK_DAMAGE}`
+            : BUFF_STACK_TEXT[id] || base;
+        const stats = weaponStatsForId(selectedWeaponForPlayer(loserIdx, owner));
+        const faster = stats.cooldownMs * (owner.meleeCooldownMult || 1) > MIN_MELEE_COOLDOWN_MS;
+        desc = `Stack it: ${gain}.${faster ? " Also faster attacks." : ""}`;
+      }
+      return {
+        id,
+        owned,
+        label: (BUFF_DEFS[id]?.name || id) + (owned ? ` ×${owned + 1}` : ""),
+        enabled: viewerMayChooseBuff(),
+        desc,
+        keys: keyRows[i],
+      };
+    });
     const picker = buildSwipePicker({
       options,
       ariaLabel: "Comeback powers, swipe sideways",
       chooseAction: "buff_swipe_choose",
-      chooseLabel: (opt) => `Take ${opt.label}`,
+      chooseLabel: (opt) => `${opt.owned ? "Stack" : "Take"} ${opt.label}`,
       buildSlide(opt) {
         const face = document.createElement("span");
         face.className = "buff-card-face";
@@ -5031,8 +6224,10 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
       picker.choose.textContent = "Waiting for loser";
       picker.root.classList.add("swipe-picker--spectator-only");
     }
+    buffPicker = picker;
     btnWrap.appendChild(picker.root);
   }
+  buffShortcutsAt = Date.now() + BUFF_SHORTCUT_DELAY_MS;
   const title = document.getElementById("buffPickTitle");
   const sub = document.getElementById("buffPickSub");
   const timerEl = document.getElementById("buffPickTimer");
@@ -5044,9 +6239,6 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
   }
   localState.buffPickInputUnlocked = true;
   pendingBuffReplace = null;
-  if (!(localState.buffPickDeadline > Date.now())) {
-    localState.buffPickDeadline = Date.now() + BUFF_PICK_GATE_MS;
-  }
   wrap.classList.remove("hidden");
   if (buffPickGateTimer != null) {
     clearInterval(buffPickGateTimer);
@@ -5056,6 +6248,17 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
     clearTimeout(buffAutoPickTimer);
     buffAutoPickTimer = null;
   }
+  const botPicking = mode === "single" && loserIdx === 1;
+  if (timerEl) timerEl.style.display = botPicking ? "" : "none";
+  if (!botPicking) {
+    if (sub) {
+      sub.textContent = viewerMayChooseBuff()
+        ? "Swipe a power, then Take. Take as long as you like."
+        : `Waiting for ${name} to pick a power.`;
+    }
+    return;
+  }
+  localState.buffPickDeadline = Date.now() + BUFF_BOT_THINK_MS;
   const paintBuffCountdown = () => {
     if (!localState.buffPickActive) return;
     const msLeft = Math.max(0, (localState.buffPickDeadline || 0) - Date.now());
@@ -5064,9 +6267,7 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
     if (sub && !pendingBuffReplace) {
       sub.textContent =
         secondsLeft > 0
-          ? viewerMayChooseBuff()
-            ? `Swipe a power, then Take. ${secondsLeft}s left.`
-            : `Only ${name} gets this power. Waiting ${secondsLeft}s.`
+          ? `Only ${name} gets this power. Waiting ${secondsLeft}s.`
           : `Time is up. Only ${name} gets a power.`;
     }
     if (msLeft > 0) return;
@@ -5078,10 +6279,351 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
   paintBuffCountdown();
 }
 
+function finishLocalRound() {
+  const [p1, p2] = localState.players;
+  const winner = localState.crownCeremony.winnerIdx;
+  localState.crownCeremony = null;
+  const loser = winner === 0 ? 1 : 0;
+  const winnerHealth = localState.players[winner].health;
+  const loserHealth = localState.players[loser].health;
+  const winName = winner === 0 ? "Blue" : "Red";
+  const matchOver =
+    p1.score >= WINS_TO_END_MATCH || p2.score >= WINS_TO_END_MATCH;
+  localState.roundResult = {
+    winnerIdx: winner,
+    loserIdx: loser,
+    winnerHealth,
+    loserHealth,
+    winnerScore: localState.players[winner].score,
+    loserScore: localState.players[loser].score,
+  };
+  if (mode === "single") adaptBotAfterRound(winner === 0, matchOver);
+  if (matchOver) {
+    localState.round = 1;
+    p1.score = 0;
+    p2.score = 0;
+    clearCombatBuffsFromPlayers();
+    syncRedThousandHpAfterLocalReset();
+    grantLocalStartingAbilities();
+  } else {
+    localState.round += 1;
+  }
+  localState.levelIndex = nextLevelIndex(localState.levelIndex);
+  healPlayerToCap(p1);
+  healPlayerToCap(p2);
+  p1.x = 220;
+  p2.x = 760;
+  p1.facing = 1;
+  p2.facing = -1;
+  p1.onGround = p2.onGround = true;
+  p1.jumpsUsed = p2.jumpsUsed = 0;
+  p1.jumpedSinceLanding = p2.jumpedSinceLanding = false;
+  playerPrevRenderX[0] = p1.x;
+  playerPrevRenderX[1] = p2.x;
+  p1.y = FLOOR_Y - PLAYER_BODY_H;
+  p2.y = FLOOR_Y - PLAYER_BODY_H;
+  p1.vx = p2.vx = p1.vy = p2.vy = 0;
+  p1.knockLeft = p2.knockLeft = 0;
+  p1.orbAmmo = playerAmmoMax(p1);
+  p2.orbAmmo = playerAmmoMax(p2);
+  p1.orbReadyAt = p2.orbReadyAt = 0;
+  p1.suplexReadyAt = p2.suplexReadyAt = 0;
+  p1.fireBreathing = false;
+  p2.fireBreathing = false;
+  p1.fireStartAt = 0;
+  p2.fireStartAt = 0;
+  p1.fireNextDamageAt = 0;
+  p2.fireNextDamageAt = 0;
+  p1.fireCooldownUntil = 0;
+  p2.fireCooldownUntil = 0;
+  p1.poisonUntil = 0;
+  p2.poisonUntil = 0;
+  p1.poisonNextTickAt = 0;
+  p2.poisonNextTickAt = 0;
+  p1.poisonTickDamage = 0;
+  p2.poisonTickDamage = 0;
+  p1.burnUntil = 0;
+  p2.burnUntil = 0;
+  p1.burnNextTickAt = 0;
+  p2.burnNextTickAt = 0;
+  if (p1.groundPound) p1.groundPoundUsesLeft = 2 + (p1.groundPoundStack || 0);
+  if (p2.groundPound) p2.groundPoundUsesLeft = 2 + (p2.groundPoundStack || 0);
+  if (p1.teleport) p1.teleportUsesLeft = 1 + (p1.teleportStack || 0);
+  if (p2.teleport) p2.teleportUsesLeft = 1 + (p2.teleportStack || 0);
+  if (p1.trapSeed) p1.trapSeedUsesLeft = 2 + Math.max(0, (p1.trapSeedTier || 1) - 1);
+  if (p2.trapSeed) p2.trapSeedUsesLeft = 2 + Math.max(0, (p2.trapSeedTier || 1) - 1);
+  localState.projectiles = [];
+  localState.snakes = null;
+  clearBowCharges();
+  if (!matchOver) {
+    localState.buffPickLoser = loser;
+    localState.buffPickActive = true;
+    showBuffPickOverlay(loser);
+  } else {
+    localState.buffPickActive = false;
+    hideBuffPickOverlay();
+    startLocalRoundCountdown();
+  }
+}
+
+function startCrownCeremony(winnerIdx) {
+  const now = Date.now();
+  localState.crownCeremony = { winnerIdx, kept: crownHolderIdx() === winnerIdx, startedAt: now };
+  const winner = localState.players[winnerIdx];
+  winner.score += 1;
+  const winName = winnerIdx === 0 ? "Blue" : "Red";
+  showBanner(winner.score >= WINS_TO_END_MATCH ? `${winName} wins the match!` : `${winName} wins round`, CROWN_CEREMONY_MS);
+  if (mode === "single" && winnerIdx === 0 && winner.score >= WINS_TO_END_MATCH) {
+    awardMatchWinLevels();
+    localState.crownCeremony.leveledUp = true;
+  }
+  roundIntermissionStartAt = 0;
+  roundLockUntil = now + CROWN_CEREMONY_MS + 1000;
+  localState.suplex = null;
+  localState.projectiles = [];
+  clearBowCharges();
+  localState.players.forEach((p, i) => {
+    p.vx = 0;
+    p.knockLeft = 0;
+    p.fireBreathing = false;
+    p.freezeRootUntil = 0;
+    p.stunUntil = 0;
+    p.coilUntil = 0;
+    p.coilReadyAt = 0;
+    visualState[i].charging = false;
+  });
+}
+
+function updateCrownCeremony() {
+  for (const p of localState.players) {
+    if (p.onGround && p.vy >= 0) continue;
+    const previousBottom = p.y + PLAYER_BODY_H;
+    p.vy += GRAVITY;
+    p.y += p.vy;
+    let floor = FLOOR_Y;
+    for (const plat of currentPlatforms()) {
+      const insideX = p.x + PLAYER_BODY_W > plat.x && p.x < plat.x + plat.w;
+      if (insideX && previousBottom <= plat.y && plat.y < floor) floor = plat.y;
+    }
+    if (p.vy >= 0 && p.y + PLAYER_BODY_H >= floor) {
+      p.y = floor - PLAYER_BODY_H;
+      p.vy = 0;
+      p.onGround = true;
+      p.jumpsUsed = 0;
+    }
+  }
+  if (Date.now() - localState.crownCeremony.startedAt >= CROWN_CEREMONY_MS) finishLocalRound();
+}
+
+/**
+ * Adaptive computer opponent. `base` is the starting skill (0-1) and `min`/`max`
+ * bound how far it can adapt. Adaptation lives in memory only and resets every match.
+ */
+const BOT_LEVELS = {
+  easy: { label: "Easy", desc: "Slower and forgiving.", base: 0.2, min: 0, max: 0.4 },
+  medium: { label: "Medium", desc: "A fair fight.", base: 0.5, min: 0.3, max: 0.7 },
+  hard: { label: "Hard", desc: "Fast, aggressive, and dodges.", base: 0.8, min: 0.6, max: 1 },
+};
+let botLevel = "medium";
+let bot = null;
+
+function resetBotAdaptation() {
+  bot = {
+    skill: BOT_LEVELS[botLevel].base,
+    nextThinkAt: 0,
+    nextAttackAt: 0,
+    nextOrbAt: 0,
+    moveDir: 0,
+    moveScale: 1,
+    dodged: new WeakSet(),
+    lastSwingSeen: 0,
+  };
+}
+resetBotAdaptation();
+
+/** Skill for this moment: the match-long skill nudged by who is ahead in the current round. */
+function botSkillNow() {
+  const lvl = BOT_LEVELS[botLevel];
+  const [human, cpu] = localState.players;
+  const lead = clamp(human.health / playerMaxHp(human) - cpu.health / playerMaxHp(cpu), -1, 1);
+  return clamp(bot.skill + lead * 0.25, lvl.min, lvl.max);
+}
+
+function botAdaptTrend() {
+  const diff = botSkillNow() - BOT_LEVELS[botLevel].base;
+  if (diff > 0.04) return "getting tougher";
+  if (diff < -0.04) return "easing off";
+  return "";
+}
+
+function adaptBotAfterRound(humanWon, matchOver) {
+  const lvl = BOT_LEVELS[botLevel];
+  const skill = clamp(bot.skill + (humanWon ? 0.07 : -0.07), lvl.min, lvl.max);
+  resetBotAdaptation();
+  if (!matchOver) bot.skill = skill;
+}
+
+function botJump(p) {
+  if (!p.infiniteJumps && !p.onGround && (p.jumpsUsed || 0) >= 2) return;
+  p.vy = JUMP_VELOCITY * (p.infiniteJumps ? 1 + 0.06 * (p.skyJumpStacks || 0) : 1);
+  p.jumpedSinceLanding = true;
+  p.onGround = false;
+  p.jumpsUsed = (p.jumpsUsed || 0) + 1;
+}
+
+function platformUnder(p, platforms) {
+  return platforms.find((pl) => Math.abs(pl.y - (p.y + PLAYER_BODY_H)) < 2 && p.x + PLAYER_BODY_W > pl.x && p.x < pl.x + pl.w) || null;
+}
+
+/** Next platform to hop onto when the player's platform is too high to reach directly. */
+function botClimbStep(cpu, human, platforms) {
+  const goal = platformUnder(human, platforms);
+  const from = platformUnder(cpu, platforms);
+  const maxRise = 180;
+  if (!goal || goal === from || cpu.y + PLAYER_BODY_H - goal.y <= maxRise) return null;
+  const gap = (a, b) => (!a || !b ? 0 : Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w)));
+  const queue = [{ at: from, first: null }];
+  const seen = new Set([from]);
+  while (queue.length) {
+    const { at, first } = queue.shift();
+    for (const next of platforms) {
+      if (seen.has(next) || (at ? at.y : FLOOR_Y) - next.y > maxRise || gap(at, next) > 100) continue;
+      if (next === goal) return first;
+      seen.add(next);
+      queue.push({ at: next, first: first || next });
+    }
+  }
+  return null;
+}
+
+function updateBot(human, cpu, moveSpeed, rooted, now) {
+  const skill = botSkillNow();
+  const lerp = (weak, strong) => weak + (strong - weak) * skill;
+  const v = visualState[1];
+  const d = human.x - cpu.x;
+  const dist = Math.abs(d);
+  const toward = d >= 0 ? 1 : -1;
+  const dy = human.y - cpu.y;
+  const level = Math.abs(dy) < PLAYER_BODY_H && !platformBlocksHit(cpu, human);
+  const bow = hasBow(1);
+  const stats = weaponStatsForId(selectedWeaponForPlayer(1, cpu));
+  const reach = AddonCatalog.meleeReach(cpu, stats);
+  const ready = now >= (v.nextMeleeAt || 0);
+
+  if (now >= bot.nextThinkAt) {
+    bot.nextThinkAt = now + lerp(450, 90);
+    const preferred = bow ? 260 : reach * lerp(1.05, 0.8);
+    bot.moveScale = lerp(0.55, 1);
+    if (dist > preferred) bot.moveDir = toward;
+    else if (bow && dist < 140 && skill > 0.4) bot.moveDir = -toward;
+    else if (!bow && !ready && dist < reach + 20 && Math.random() < skill * 0.6) bot.moveDir = -toward;
+    else bot.moveDir = 0;
+    if (dy >= PLAYER_BODY_H && human.onGround && cpu.onGround) {
+      // Stuck on a platform above the player: walk off the edge nearest to them.
+      const plat = currentPlatforms().find(
+        (pl) => Math.abs(pl.y - (cpu.y + PLAYER_BODY_H)) < 2 && cpu.x + PLAYER_BODY_W > pl.x && cpu.x < pl.x + pl.w
+      );
+      if (plat) {
+        const canLeft = plat.x - PLAYER_BODY_W >= clampPlayerX(0);
+        const canRight = plat.x + plat.w <= clampPlayerX(VIEW_W);
+        const goLeft = !canRight || (canLeft && human.x < plat.x + plat.w / 2);
+        bot.moveDir = goLeft ? -1 : 1;
+      }
+    }
+    if (cpu.onGround) bot.climbTo = dy < -PLAYER_BODY_H && human.onGround ? botClimbStep(cpu, human, currentPlatforms()) : null;
+    if (!rooted) {
+      const humanAbove = dy < -PLAYER_BODY_H && human.onGround;
+      if (bot.climbTo && cpu.onGround) {
+        const stepX = clamp(cpu.x, bot.climbTo.x + 10, bot.climbTo.x + bot.climbTo.w - PLAYER_BODY_W - 10);
+        bot.moveDir = Math.abs(stepX - cpu.x) > 4 ? Math.sign(stepX - cpu.x) : 0;
+        if (Math.abs(stepX - cpu.x) < 60 && Math.random() < lerp(0.5, 0.9)) botJump(cpu);
+      } else if (humanAbove && dist < 260 && cpu.onGround && Math.random() < lerp(0.3, 0.8)) botJump(cpu);
+      else if (cpu.onGround && Math.random() < 0.03) botJump(cpu);
+    }
+  }
+
+  if (bot.climbTo && !cpu.onGround) {
+    const stepX = clamp(cpu.x, bot.climbTo.x + 10, bot.climbTo.x + bot.climbTo.w - PLAYER_BODY_W - 10);
+    bot.moveDir = Math.abs(stepX - cpu.x) > 4 ? Math.sign(stepX - cpu.x) : 0;
+  }
+  // Follow up with a second jump near the top of the first when the target is still higher.
+  const climbLeft = bot.climbTo ? cpu.y + PLAYER_BODY_H - bot.climbTo.y > -10 : dy < 0 && human.onGround;
+  if (!rooted && !cpu.onGround && cpu.jumpsUsed === 1 && cpu.vy > -3 && climbLeft) botJump(cpu);
+
+  if (!rooted && cpu.onGround) {
+    // Dodge incoming shots, deciding once per shot.
+    for (const shot of localState.projectiles) {
+      if (shot.target !== 1 || !shot.vx || bot.dodged.has(shot)) continue;
+      const gap = (cpu.x - shot.x) * Math.sign(shot.vx);
+      if (gap < 0 || gap > 150 || Math.abs(shot.y - (cpu.y + 15)) > 30) continue;
+      bot.dodged.add(shot);
+      if (Math.random() < lerp(0.03, 0.7)) botJump(cpu);
+    }
+  }
+  const hv = visualState[0];
+  if (hv.attackStartAt !== bot.lastSwingSeen) {
+    bot.lastSwingSeen = hv.attackStartAt;
+    if (!rooted && !ready && dist < 90 && Math.random() < skill * 0.5) {
+      bot.moveDir = -toward;
+      bot.nextThinkAt = now + 250;
+    }
+  }
+
+  const target = rooted ? 0 : bot.moveDir * moveSpeed * bot.moveScale;
+  cpu.vx += (target - cpu.vx) * (target === 0 ? MOVE_ACCEL : MOVE_ACCEL * 0.88);
+  if (target === 0 && Math.abs(cpu.vx) < MOVE_VX_SNAP) cpu.vx = 0;
+  cpu.facing = toward;
+
+  if (cpu.suplex && now >= (bot.nextSuplexTryAt || 0) && AddonCatalog.canSuplex(cpu, human, PLAYER_BODY_H, now)) {
+    bot.nextSuplexTryAt = now + 1000;
+    if (Math.random() < lerp(0.2, 0.8) && triggerSuplexLocal(1)) {
+      bot.nextAttackAt = now + 1200;
+      return;
+    }
+  }
+  if (!bow && ready && localState.snakes && now >= (bot.nextSnakeTryAt || 0)) {
+    const cx = cpu.x + PLAYER_BODY_W / 2;
+    const threat = AddonCatalog.liveSnakes(localState.snakes).some(
+      (s) => s.state === "crawl" && Math.abs(s.y - (cpu.y + PLAYER_BODY_H)) < 2 && (s.x - cx) * toward > 0 && (s.x - cx) * toward < reach + 30
+    );
+    if (threat) {
+      bot.nextSnakeTryAt = now + 800;
+      if (Math.random() < lerp(0.2, 0.8)) doMelee(1);
+    }
+  }
+  if (bow) {
+    const homing = AddonCatalog.buffStacks(cpu, "homingArrows") ? 2.5 + AddonCatalog.buffStacks(cpu, "homingArrows") : 0;
+    const canAim = level || (homing > 0 && Math.abs(dy) < (dist / 12) * homing && !platformBlocksHit(cpu, human));
+    if (v.bowChargeStart) {
+      if (now - v.bowChargeStart >= v.botBowHoldMs && (canAim || now - v.bowChargeStart > 6000)) {
+        releaseAttack(1);
+        bot.nextAttackAt = now + lerp(1800, 500);
+      }
+    } else if (canAim && now >= bot.nextAttackAt && canChargeBow(1)) {
+      v.botBowHoldMs = lerp(400, 2500) * (0.6 + Math.random() * 0.6);
+      pressAttack(1);
+    }
+  } else if (ready && level && now >= bot.nextAttackAt && dist <= reach + lerp(22, 0)) {
+    if (doMelee(1)) bot.nextAttackAt = now + lerp(1300, 250) * (0.7 + Math.random() * 0.6);
+  }
+
+  const ammo = cpu.orbAmmo != null ? cpu.orbAmmo : playerAmmoMax(cpu);
+  if (!bot.nextOrbAt) bot.nextOrbAt = now + lerp(3500, 1200);
+  if (ammo >= 1 && !orbOnCooldown(cpu) && dist > 140 && level && now >= bot.nextOrbAt) {
+    cpu.chargeStartAt = now - CHARGE_SCALE_MS * lerp(0.1, 0.6);
+    fireProjectile(1);
+    bot.nextOrbAt = now + lerp(5000, 1800) * (0.7 + Math.random() * 0.6);
+  }
+}
+
 function updateLocalGame() {
-  if (mode === "online") return;
+  if (mode === "online" || localGamePaused()) return;
   if (!overlayEl.classList.contains("hidden")) return;
   if (localState.buffPickActive) return;
+  if (localState.crownCeremony) {
+    updateCrownCeremony();
+    return;
+  }
   if (Date.now() < roundLockUntil) return;
 
   // Guard against missed keyup when focus changes.
@@ -5092,7 +6634,7 @@ function updateLocalGame() {
     if (ammo >= maxAmmo) continue;
     const lastShotAt = p.lastShotAt || 0;
     if (now - lastShotAt >= AMMO_RELOAD_IDLE_MS) {
-      p.orbAmmo = Math.min(maxAmmo, ammo + AMMO_RELOAD_AMOUNT);
+      p.orbAmmo = maxAmmo;
       p.lastShotAt = now;
     }
   }
@@ -5100,6 +6642,8 @@ function updateLocalGame() {
   const b1 = keyBindings.p1;
   if (!keys.has(p0FireKey()) && !touchPads[0].orb) visualState[0].charging = false;
   if (!keys.has(p1FireKey()) && !(mode === "multi" && touchPads[1].orb)) visualState[1].charging = false;
+  if (!keys.has(b0.melee) && !touchPads[0].attack) visualState[0].bowChargeStart = 0;
+  if (mode === "multi" && !keys.has(b1.melee) && !touchPads[1].attack) visualState[1].bowChargeStart = 0;
 
   const p1 = localState.players[0];
   const p2 = localState.players[1];
@@ -5107,16 +6651,16 @@ function updateLocalGame() {
   if (p2.fireBreathing && playerInEnemyFire(1)) stopFireBreathLocal(1);
   if (p1.fireBreathing && now - (p1.fireStartAt || now) >= FIRE_BREATH_MAX_HOLD_MS) stopFireBreathLocal(0);
   if (p2.fireBreathing && now - (p2.fireStartAt || now) >= FIRE_BREATH_MAX_HOLD_MS) stopFireBreathLocal(1);
-  const p1Rooted = (p1.freezeRootUntil || 0) > now;
-  const p2Rooted = (p2.freezeRootUntil || 0) > now;
-  if (p1Rooted) p1.vx = 0;
-  if (p2Rooted) p2.vx = 0;
+  const p1Rooted = (p1.freezeRootUntil || 0) > now || AddonCatalog.isStunned(p1, now) || AddonCatalog.isCoiled(p1, now);
+  const p2Rooted = (p2.freezeRootUntil || 0) > now || AddonCatalog.isStunned(p2, now) || AddonCatalog.isCoiled(p2, now);
+  if (p1Rooted) p1.vx = p1.knockLeft = 0;
+  if (p2Rooted) p2.vx = p2.knockLeft = 0;
   const p1InputLeft = keys.has(b0.left) || touchPads[0].left;
   const p1InputRight = keys.has(b0.right) || touchPads[0].right;
   const p2InputLeft = mode === "multi" ? keys.has(b1.left) || touchPads[1].left : false;
   const p2InputRight = mode === "multi" ? keys.has(b1.right) || touchPads[1].right : false;
-  if (p1InputLeft !== p1InputRight) p1.facing = p1InputRight ? 1 : -1;
-  if (p2InputLeft !== p2InputRight) p2.facing = p2InputRight ? 1 : -1;
+  if (p1InputLeft !== p1InputRight && !AddonCatalog.isStunned(p1, now)) p1.facing = p1InputRight ? 1 : -1;
+  if (p2InputLeft !== p2InputRight && !AddonCatalog.isStunned(p2, now)) p2.facing = p2InputRight ? 1 : -1;
   const p1Left = !p1Rooted && p1InputLeft;
   const p1Right = !p1Rooted && p1InputRight;
   const p2Left = !p2Rooted && p2InputLeft;
@@ -5141,51 +6685,38 @@ function updateLocalGame() {
   p1.vx += (target1 - p1.vx) * ax1;
   if (Math.abs(target1) < 0.01 && Math.abs(p1.vx) < MOVE_VX_SNAP) p1.vx = 0;
   if (Math.abs(target1) > 0.01) p1.facing = target1 > 0 ? 1 : -1;
-  else if (Math.abs(p1.vx) > 0.18) p1.facing = p1.vx > 0 ? 1 : -1;
 
+  if (localState.suplex) {
+    const { idx } = localState.suplex;
+    if (AddonCatalog.stepSuplex(localState.suplex, localState.players[idx], localState.players[1 - idx], now)) {
+      localState.suplex = null;
+      triggerScreenShake(320, 10);
+    }
+  }
   if (mode === "multi") {
     const target2 = p2Left === p2Right ? 0 : p2Left ? -p2MoveSpeedFinal : p2MoveSpeedFinal;
     const ax2 = Math.abs(target2) < 0.01 ? MOVE_STOP_ACCEL : MOVE_ACCEL;
     p2.vx += (target2 - p2.vx) * ax2;
     if (Math.abs(target2) < 0.01 && Math.abs(p2.vx) < MOVE_VX_SNAP) p2.vx = 0;
     if (Math.abs(target2) > 0.01) p2.facing = target2 > 0 ? 1 : -1;
-    else if (Math.abs(p2.vx) > 0.18) p2.facing = p2.vx > 0 ? 1 : -1;
-  } else {
-    const d = p1.x - p2.x;
-    const target2 = Math.abs(d) > 60 ? (d > 0 ? p2MoveSpeedFinal * 0.75 : -p2MoveSpeedFinal * 0.75) : 0;
-    const ax2b = Math.abs(target2) < 0.01 ? MOVE_STOP_ACCEL : MOVE_ACCEL * 0.88;
-    p2.vx += (target2 - p2.vx) * ax2b;
-    if (Math.abs(target2) < 0.01 && Math.abs(p2.vx) < MOVE_VX_SNAP) p2.vx = 0;
-    if (Math.abs(target2) > 0.01) p2.facing = target2 > 0 ? 1 : -1;
-    else if (Math.abs(p2.vx) > 0.14) p2.facing = p2.vx > 0 ? 1 : -1;
-    if (Math.abs(d) < MELEE_RANGE + 12 && Math.random() < 0.02) doMelee(1);
-    if (Math.abs(d) > 140 && Math.random() < 0.01) {
-      const p2c = localState.players[1];
-      const am = p2c.orbAmmo != null ? p2c.orbAmmo : playerAmmoMax(p2c);
-      if (am >= 1) {
-        p2c.chargeStartAt = Date.now() - CHARGE_THRESHOLD_MS - CHARGE_SCALE_MS * 0.35;
-        fireProjectile(1);
-      }
-    }
-    if (p2.onGround && Math.random() < 0.005) {
-      p2.vy = JUMP_VELOCITY;
-      p2.onGround = false;
-      p2.jumpsUsed = 1;
-    }
+  } else if (!localState.suplex) {
+    updateBot(p1, p2, p2MoveSpeedFinal, p2Rooted, now);
   }
 
   for (let pi = 0; pi < localState.players.length; pi += 1) {
+    if (localState.suplex) break;
     const p = localState.players[pi];
     const wasOnGround = !!p.onGround;
     const previousBottom = p.y + PLAYER_BODY_H;
-    const slowFall = visualState[pi].charging && !p.onGround;
-    const heavyLandingFallMult =
-      p.heavyLanding && !p.onGround
-        ? HEAVY_LANDING_GRAVITY_MULT + Math.max(0, (p.heavyLandingTier || 1) - 1) * HEAVY_LANDING_STACK_GRAVITY_BONUS
-        : 1;
-    p.vy += GRAVITY * (slowFall ? CHARGE_AIR_GRAVITY_MULT : 1) * heavyLandingFallMult;
-    p.x = clampPlayerX(p.x + p.vx);
+    p.vy += GRAVITY * AddonCatalog.gravityMult(p);
+    let push = 0;
+    if (p.knockLeft) {
+      push = Math.abs(p.knockLeft) < 1 ? p.knockLeft : p.knockLeft * 0.4;
+      p.knockLeft -= push;
+    }
+    p.x = clampPlayerX(p.x + p.vx + push);
     p.y += p.vy;
+    AddonCatalog.clampToCeiling(p);
     const bottom = p.y + PLAYER_BODY_H;
     let landed = false;
 
@@ -5213,19 +6744,21 @@ function updateLocalGame() {
     } else if (!landed) {
       p.onGround = false;
     }
-    if (!wasOnGround && p.onGround && p.heavyLanding) {
+    if (!wasOnGround && p.onGround && p.heavyLanding && p.jumpedSinceLanding) {
       const enemyIdx = 1 - pi;
+      const landCx = p.x + PLAYER_BODY_W / 2;
+      AddonCatalog.killSnakesIn(localState.snakes, { x: landCx - HEAVY_LANDING_RANGE, y: p.y - 40, w: HEAVY_LANDING_RANGE * 2, h: PLAYER_BODY_H + 80 }, currentPlatforms(), bodyRect(p));
       const enemy = localState.players[enemyIdx];
       const tier = p.heavyLandingTier || 1;
       triggerScreenShake(
         HEAVY_LANDING_SHAKE_MS + Math.max(0, tier - 1) * 35,
         HEAVY_LANDING_SHAKE_AMPLITUDE + Math.max(0, tier - 1) * 1.5
       );
-      const dx = Math.abs((enemy.x + PLAYER_BODY_W / 2) - (p.x + PLAYER_BODY_W / 2));
-      if (dx <= HEAVY_LANDING_RANGE) {
+      if (AddonCatalog.heavyLandingHits(p, enemy, HEAVY_LANDING_RANGE) && !platformBlocksHit(p, enemy)) {
         const dmg = HEAVY_LANDING_DAMAGE + Math.max(0, tier - 1) * HEAVY_LANDING_STACK_BONUS;
         enemy.health = clamp(enemy.health - dmg, 0, playerMaxHp(enemy));
         enemy.vy = Math.min(enemy.vy || 0, HEAVY_LANDING_UPWARD_VY);
+        enemy.jumpedSinceLanding = false;
         enemy.onGround = false;
         enemy.jumpsUsed = Math.max(enemy.jumpsUsed || 0, 1);
       }
@@ -5239,23 +6772,29 @@ function updateLocalGame() {
 
   localState.projectiles.forEach((shot) => {
     if ((shot.dormantUntil || 0) > Date.now()) return;
+    if (shot.arrow) {
+      updateArrow(shot);
+      return;
+    }
     if (shot.trapSeedSpot) {
       if ((shot.expiresAt || 0) <= Date.now()) {
         shot.dead = true;
         return;
       }
       const target = localState.players[shot.target];
-      if (!target) return;
+      if (!target || (shot.armedAt || 0) > now) return;
       const hit = rectsOverlap(
         { x: shot.x, y: shot.y, w: shot.w, h: shot.h },
         { x: target.x, y: target.y, w: PLAYER_BODY_W, h: PLAYER_BODY_H }
       );
       if (hit) {
-        target.poisonUntil = Math.max(target.poisonUntil || 0, Date.now() + TRAP_SEED_POISON_DURATION_MS);
-        target.poisonNextTickAt = Date.now() + TRAP_SEED_POISON_TICK_MS;
-        target.poisonTickDamage = TRAP_SEED_POISON_TICK_DAMAGE;
+        AddonCatalog.applyPoison(target, now, TRAP_SEED_POISON_DURATION_MS, TRAP_SEED_POISON_TICK_MS, TRAP_SEED_POISON_TICK_DAMAGE);
         shot.dead = true;
       }
+      return;
+    }
+    if (shot.venom && shot.expiresAt <= now) {
+      shot.dead = true;
       return;
     }
     shot.x += shot.vx;
@@ -5277,6 +6816,10 @@ function updateLocalGame() {
     }
     if (shot.dead) return;
     const target = localState.players[shot.target];
+    if (AddonCatalog.shootSnake(localState.snakes, shot, bodyRect(target))) {
+      shot.dead = true;
+      return;
+    }
     const hit = rectsOverlap(shotRect, {
       x: target.x,
       y: target.y,
@@ -5291,6 +6834,7 @@ function updateLocalGame() {
       if (shot.freezeRootMs) {
         target.freezeRootUntil = Math.max(target.freezeRootUntil || 0, Date.now() + shot.freezeRootMs);
         target.vx = 0;
+        target.knockLeft = 0;
       }
       shot.dead = true;
     }
@@ -5309,81 +6853,17 @@ function updateLocalGame() {
   });
   localState.projectiles = localState.projectiles.filter((s) => !s.dead);
 
-  if (p1.health <= 0 || p2.health <= 0) {
-    const winner = p1.health <= 0 ? 1 : 0;
-    const loser = winner === 0 ? 1 : 0;
-    const winnerHealth = localState.players[winner].health;
-    const loserHealth = localState.players[loser].health;
-    localState.players[winner].score += 1;
-    const winName = winner === 0 ? "Blue" : "Red";
-    const matchOver =
-      p1.score >= WINS_TO_END_MATCH || p2.score >= WINS_TO_END_MATCH;
-    localState.roundResult = {
-      winnerIdx: winner,
-      loserIdx: loser,
-      winnerHealth,
-      loserHealth,
-      winnerScore: localState.players[winner].score,
-      loserScore: localState.players[loser].score,
-    };
-    if (matchOver) {
-      showBanner(`${winName} wins the match!`, 3200);
-      localState.round = 1;
-      p1.score = 0;
-      p2.score = 0;
-      clearCombatBuffsFromPlayers();
-      syncRedThousandHpAfterLocalReset();
-    } else {
-      showBanner(`${winName} wins round`);
-      localState.round += 1;
-    }
-    localState.levelIndex = nextLevelIndex(localState.levelIndex);
-    healPlayerToCap(p1);
-    healPlayerToCap(p2);
-    p1.x = 220;
-    p2.x = 760;
-    playerPrevRenderX[0] = p1.x;
-    playerPrevRenderX[1] = p2.x;
-    p1.y = FLOOR_Y - PLAYER_BODY_H;
-    p2.y = FLOOR_Y - PLAYER_BODY_H;
-    p1.vx = p2.vx = p1.vy = p2.vy = 0;
-    p1.orbAmmo = playerAmmoMax(p1);
-    p2.orbAmmo = playerAmmoMax(p2);
-    p1.fireBreathing = false;
-    p2.fireBreathing = false;
-    p1.fireStartAt = 0;
-    p2.fireStartAt = 0;
-    p1.fireNextDamageAt = 0;
-    p2.fireNextDamageAt = 0;
-    p1.fireCooldownUntil = 0;
-    p2.fireCooldownUntil = 0;
-    p1.poisonUntil = 0;
-    p2.poisonUntil = 0;
-    p1.poisonNextTickAt = 0;
-    p2.poisonNextTickAt = 0;
-    p1.poisonTickDamage = 0;
-    p2.poisonTickDamage = 0;
-    p1.burnUntil = 0;
-    p2.burnUntil = 0;
-    p1.burnNextTickAt = 0;
-    p2.burnNextTickAt = 0;
-    if (p1.groundPound) p1.groundPoundUsesLeft = 2 + (p1.groundPoundStack || 0);
-    if (p2.groundPound) p2.groundPoundUsesLeft = 2 + (p2.groundPoundStack || 0);
-    if (p1.teleport) p1.teleportUsesLeft = 1 + (p1.teleportStack || 0);
-    if (p2.teleport) p2.teleportUsesLeft = 1 + (p2.teleportStack || 0);
-    if (p1.trapSeed) p1.trapSeedUsesLeft = 2 + Math.max(0, (p1.trapSeedTier || 1) - 1);
-    if (p2.trapSeed) p2.trapSeedUsesLeft = 2 + Math.max(0, (p2.trapSeedTier || 1) - 1);
-    localState.projectiles = [];
-    if (!matchOver) {
-      localState.buffPickLoser = loser;
-      localState.buffPickActive = true;
-      showBuffPickOverlay(loser);
-    } else {
-      localState.buffPickActive = false;
-      hideBuffPickOverlay();
-      startLocalRoundCountdown();
-    }
+  if (onSnakeLevel()) {
+    localState.snakes = localState.snakes || AddonCatalog.createSnakes();
+    const before = localState.snakes.elapsedMs;
+    // Fighters caught in a suplex can't fight back, so snakes leave them alone.
+    AddonCatalog.stepSnakes(localState.snakes, PHYSICS_STEP_MS, localState.suplex ? [] : localState.players, currentPlatforms(), {
+      bodyW: PLAYER_BODY_W, bodyH: PLAYER_BODY_H, floorY: FLOOR_Y, viewW: VIEW_W, maxHp: playerMaxHp,
+    });
+    if (before < AddonCatalog.SNAKE_DELAY_MS && localState.snakes.elapsedMs >= AddonCatalog.SNAKE_DELAY_MS && AddonCatalog.liveSnakes(localState.snakes).length) showBanner("The snakes are dropping!", 2000);
   }
+
+  if (p1.health <= 0 || p2.health <= 0) startCrownCeremony(p1.health <= 0 ? 1 : 0);
 }
 
 async function api(path, method = "GET", body) {
@@ -5439,7 +6919,49 @@ function gameServerOrigin() {
   return origin ? String(origin).replace(/\/$/, "") : "";
 }
 
+/** Leaves any online match so its updates can't leak into the next game. */
+function leaveOnline() {
+  if (!socket) return;
+  socket.removeAllListeners();
+  socket.disconnect();
+  socket = null;
+  roomId = null;
+  pendingInvites = [];
+  lobbyRoster = [];
+  myShareName = "";
+  myLobbyUserId = "";
+  cancelAbilityKeyBinds();
+  resetInputState();
+  localReset();
+}
+
+function cancelAbilityKeyBinds() {
+  for (const [state, finish] of [
+    [fireBindState, finishFireBreathKeyBind],
+    [groundPoundBindState, finishGroundPoundKeyBind],
+    [teleportBindState, finishTeleportKeyBind],
+  ]) {
+    if (!state.active) continue;
+    state.onDone = null;
+    finish();
+  }
+}
+
+/** Server clock minus local clock, so timers work even when a device's clock is off. */
+let serverClockOffset = null;
+const SYNCED_TIME_FIELDS = [
+  "lockUntil", "intermissionStartedAt", "poisonUntil", "burnUntil", "burnNextTickAt", "freezeRootUntil", "stunUntil", "coilUntil",
+  "fireStartAt", "chargeStartAt", "orbReadyAt", "suplexReadyAt", "startedAt", "spawnedAt", "expiresAt", "dormantUntil", "freezeTriangleUntil",
+];
+
+function toLocalClock(obj) {
+  for (const f of SYNCED_TIME_FIELDS) if (obj[f] > 0) obj[f] -= serverClockOffset;
+  return obj;
+}
+
 function setupSocket() {
+  leaveOnline();
+  serverClockOffset = null;
   if (socket) socket.disconnect();
   pendingInvites = [];
   lobbyRoster = [];
@@ -5451,6 +6973,10 @@ function setupSocket() {
   socket = origin ? io(origin) : io();
 
   socket.on("connect", () => {
+    roomId = null;
+    serverClockOffset = null;
+    cancelAbilityKeyBinds();
+    localReset();
     setMatchStatus("Online — pick someone to challenge or host a match.");
     socket.emit("lobby:list");
     setArcadeStep("online_lobby");
@@ -5491,7 +7017,7 @@ function setupSocket() {
   });
 
   socket.on("game:error", (p) => {
-    showBanner(p.message || "Something went wrong");
+    showBanner(p.message || "Something went wrong", 2500);
   });
 
   socket.on("match:start", (payload) => {
@@ -5500,6 +7026,9 @@ function setupSocket() {
     playerIndex = payload.playerIndex;
     socket.emit("match:join", { roomId });
     mode = "online";
+    clearBowCharges();
+    visualState.forEach((v) => { v.lastMeleeSeen = undefined; });
+    socket.emit("match:input", onlineInputPayload(null, {}));
     if (cheatBlueMeleeBurstPendingOnlineHits > 0) {
       socket.emit("cheat:blue_melee_burst", { hits: cheatBlueMeleeBurstPendingOnlineHits });
       cheatBlueMeleeBurstPendingOnlineHits = 0;
@@ -5518,45 +7047,110 @@ function setupSocket() {
     setMatchStatus(`Opponent joined. Starting in ${s}...`);
   });
 
+  socket.on("match:opponent_left", () => {
+    showBanner("Opponent left. Waiting for a new player.", 3000);
+    setMatchStatus("Opponent left. Waiting for join by your code.");
+  });
+
   socket.on("match:state", (state) => {
+    if (!roomId) return;
+    if (Number.isFinite(state.serverNow)) {
+      const sample = state.serverNow - Date.now();
+      // The largest sample had the least network delay; drift slowly to follow clock changes.
+      serverClockOffset = serverClockOffset == null ? sample : Math.max(sample, serverClockOffset - 1);
+      toLocalClock(state);
+      (state.players || []).forEach(toLocalClock);
+      (state.projectiles || []).forEach(toLocalClock);
+      if (state.suplex) toLocalClock(state.suplex);
+    }
+    let crownCeremony = null;
+    if (state.crownCeremony) {
+      crownCeremony = localState.crownCeremony || {
+        winnerIdx: state.crownCeremony.winnerIdx,
+        kept: !!state.crownCeremony.kept,
+        startedAt: Date.now() - (state.crownCeremony.elapsedMs || 0),
+      };
+      if (!localState.crownCeremony) {
+        const winName = crownCeremony.winnerIdx === 0 ? "Blue" : "Red";
+        const won = (state.players?.[crownCeremony.winnerIdx]?.score || 0) >= WINS_TO_END_MATCH;
+        showBanner(won ? `${winName} wins the match!` : `${winName} wins round`, CROWN_CEREMONY_MS);
+        // Beating the empty slot while waiting for an opponent earns nothing.
+        if (won && crownCeremony.winnerIdx === playerIndex && state.players?.[1 - playerIndex]?.id) {
+          awardMatchWinLevels();
+          crownCeremony.leveledUp = true;
+        }
+      }
+    }
+    if (localState.suplex && !state.suplex) triggerScreenShake(320, 10);
+    if ((localState.snakes?.elapsedMs || 0) < AddonCatalog.SNAKE_DELAY_MS && (state.snakes?.elapsedMs || 0) >= AddonCatalog.SNAKE_DELAY_MS && AddonCatalog.liveSnakes(state.snakes).length) {
+      showBanner("The snakes are dropping!", 2000);
+    }
     localState = {
       ...localState,
+      suplex: state.suplex || null,
       round: state.round,
       players: state.players || [],
       projectiles: state.projectiles || [],
+      snakes: state.snakes || null,
       lockUntil: state.lockUntil ?? 0,
       intermissionStartedAt: state.intermissionStartedAt ?? 0,
       buffPickActive: !!state.buffPickActive,
       buffPickLoser: state.buffPickLoser ?? 0,
       buffPickInputUnlocked: !!state.buffPickActive || !!state.buffPickInputUnlocked,
       buffPickOptions: Array.isArray(state.buffPickOptions) ? state.buffPickOptions : null,
-      buffPickDeadline: state.buffPickDeadline || localState.buffPickDeadline || 0,
       roundResult: state.roundResult || null,
+      crownCeremony,
       levelIndex: Number.isInteger(state.levelIndex) ? state.levelIndex : localState.levelIndex,
     };
     localState.players.forEach((p, i) => {
       ensurePlayerCardLoadout(p);
       if (p?.fireBreathing && !p.fireStartAt) p.fireStartAt = Date.now();
       if (mode === "online" && i !== playerIndex && !p?.character) p.character = "knight";
-      if (p?.fireBreath && i === playerIndex && !touchState.enabled && !onlineK().fire) {
-        startFireBreathKeyBind(playerIndex, true, () => {
-          if (socket && roomId) socket.emit("fire:bind:done");
-        });
-      }
-      if (p?.groundPound && i === playerIndex && !touchState.enabled && !onlineK().groundPound) {
-        startGroundPoundKeyBind(playerIndex, true, () => {
-          if (socket && roomId) socket.emit("ground:bind:done");
-        });
-      }
-      if (p?.teleport && i === playerIndex && !touchState.enabled && !onlineK().teleport) {
-        startTeleportKeyBind(playerIndex, true, () => {
-          if (socket && roomId) socket.emit("teleport:bind:done");
-        });
+      if (i === playerIndex && state.bindWaitIdx === i) {
+        const [key, start, event] =
+          p.fireBreath && !onlineK().fire ? ["fire", startFireBreathKeyBind, "fire:bind:done"]
+          : p.groundPound && !onlineK().groundPound ? ["groundPound", startGroundPoundKeyBind, "ground:bind:done"]
+          : p.teleport && !onlineK().teleport ? ["teleport", startTeleportKeyBind, "teleport:bind:done"]
+          : p.suplex && !onlineK().suplex ? ["suplex", (...args) => startTeleportKeyBind(...args, "suplex"), "suplex:bind:done"]
+          : [null, null, "fire:bind:done"];
+        const done = () => {
+          if (socket && roomId) socket.emit(event);
+        };
+        if (key) start(playerIndex, true, done);
+        else done();
       }
     });
+    if (state.bindWaitIdx !== playerIndex && [fireBindState, groundPoundBindState, teleportBindState].some((b) => b.active && b.online)) {
+      cancelAbilityKeyBinds();
+    }
     for (let i = 0; i < 2; i += 1) {
       if (!visualState[i]) continue;
       visualState[i].charging = !!localState.players[i]?.charging;
+      // Show the opponent's bow while they charge and when one of their arrows appears.
+      if (i !== playerIndex) {
+        const chargeMs = localState.players[i]?.bowChargeMs;
+        visualState[i].bowChargeStart = chargeMs != null ? Date.now() - chargeMs : 0;
+        const opp = localState.players[i];
+        if (opp && opp.lastMeleeAt !== visualState[i].lastMeleeSeen) {
+          if (visualState[i].lastMeleeSeen !== undefined && opp.lastMeleeAt && opp.weapon !== "bow") {
+            const dur = Math.round(weaponStatsForId(opp.weapon).swingDurationMs * (opp.meleeSwingScale || 1));
+            visualState[i].attackStartAt = Date.now();
+            visualState[i].attackUntil = Date.now() + dur;
+            visualState[i].swingDurationMs = dur;
+          }
+          visualState[i].lastMeleeSeen = opp.lastMeleeAt;
+        }
+        for (const shot of localState.projectiles) {
+          if (!shot.arrow || shot.shooterIdx !== i || shot.spawnedAt <= (visualState[i].lastArrowSeenAt || 0)) continue;
+          const dur = weaponStatsForId("bow").swingDurationMs;
+          visualState[i].lastArrowSeenAt = shot.spawnedAt;
+          visualState[i].attackStartAt = Date.now();
+          visualState[i].attackUntil = Date.now() + dur;
+          visualState[i].swingDurationMs = dur;
+        }
+      } else if (localState.buffPickActive || localState.suplex || onlineIntermissionActive()) {
+        visualState[i].bowChargeStart = 0;
+      }
     }
     if (localState.buffPickActive && Array.isArray(localState.buffPickOptions)) {
       const wrap = document.getElementById("buffPickOverlay");
@@ -5570,9 +7164,8 @@ function setupSocket() {
 
   socket.on("match:end", ({ reason }) => {
     setMatchStatus(reason);
-    showBanner(reason);
+    showBanner(reason, 2500);
     roomId = null;
-    mode = "single";
     pendingInvites = [];
     setupSocket();
   });
@@ -5593,7 +7186,7 @@ function joinHostByCodeFromUi() {
   setMatchStatus(`Joining host ${code}...`);
   socket.emit("join:code", { code }, (res) => {
     if (!res || !res.ok) {
-      showBanner(res?.message || "Could not join that host");
+      showBanner(res?.message || "Could not join that host", 2500);
       return;
     }
     showBanner("Join request accepted");
@@ -5601,6 +7194,8 @@ function joinHostByCodeFromUi() {
 }
 
 function localReset() {
+  pausedAt = 0;
+  resetBotAdaptation();
   clearCombatBuffsFromPlayers();
   localState = {
     round: 1,
@@ -5681,6 +7276,10 @@ function localReset() {
     dragonWasRunning: false,
   };
   syncRedThousandHpAfterLocalReset();
+  localState.players.forEach((p, idx) => {
+    p.weaponHp = AddonCatalog.weaponBonusHp(selectedLoadouts[idx].weapon);
+    healPlayerToCap(p);
+  });
 }
 
 function onlineIntermissionActive() {
@@ -5688,14 +7287,29 @@ function onlineIntermissionActive() {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (isTypingInFormField()) return;
   tryRedThousandHpCheatFromKeydown(e);
   if (remapState.active) {
     return;
   }
   if (localState.buffPickActive) {
+    if (e.code === "Tab") return;
+    const focused = document.activeElement;
+    const onButton = focused instanceof HTMLButtonElement && !!focused.closest("#buffPickOverlay, #settingsDrawer, #settingsToggleBtn");
+    if (onButton && (e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space")) return;
     e.preventDefault();
     if (e.repeat) return;
     if (!localState.buffPickInputUnlocked) return;
+    if (pendingBuffReplace?.buffId && buffPicker && viewerMayChooseBuff()) {
+      const root = buffPicker.root;
+      const [prev, next] = root.querySelectorAll(".swipe-picker-arrow");
+      if (e.code === "ArrowLeft" || e.code === "KeyA") prev?.click();
+      else if (e.code === "ArrowRight" || e.code === "KeyD") next?.click();
+      else if (e.code === "Enter" || e.code === "NumpadEnter") buffPicker.choose.click();
+      else if (e.code === "Escape") root.querySelector("[data-replace-cancel]")?.click();
+      return;
+    }
+    if (Date.now() < buffShortcutsAt) return;
     const bopt = localState.buffPickOptions;
     if (bopt && bopt[0] && bopt[1] && bopt[2] && viewerMayChooseBuff()) {
       const loser = localState.buffPickLoser;
@@ -5707,18 +7321,20 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
+  if (localGamePaused()) return;
   if (shouldPreventGameKey(e.code)) e.preventDefault();
   keys.add(e.code);
-  if (mode !== "online") {
+  if (mode !== "online" && overlayEl.classList.contains("hidden")) {
     const b0 = keyBindings.p0;
     const b1 = keyBindings.p1;
-    if (e.code === b0.jump) tryJump(0, b0.jump);
-    if (mode === "multi" && e.code === b1.jump) tryJump(1, b1.jump);
+    // Ignore key auto-repeat so holding jump can't keep a fighter in the air.
+    if (e.code === b0.jump && !e.repeat) tryJump(0, b0.jump);
+    if (mode === "multi" && e.code === b1.jump && !e.repeat) tryJump(1, b1.jump);
     if (e.code === b0.melee && !e.repeat) {
-      doMelee(0);
+      pressAttack(0);
     }
     if (mode === "multi" && e.code === b1.melee && !e.repeat) {
-      doMelee(1);
+      pressAttack(1);
     }
     if (localState.players[0]?.fireBreath && b0.fire && e.code === b0.fire && !e.repeat) {
       startFireBreathLocal(0);
@@ -5738,21 +7354,23 @@ window.addEventListener("keydown", (e) => {
     if (mode === "multi" && localState.players[1]?.teleport && b1.teleport && e.code === b1.teleport && !e.repeat) {
       triggerTeleportLocal(1);
     }
+    if (b0.suplex && e.code === b0.suplex && !e.repeat) triggerSuplexLocal(0);
+    if (mode === "multi" && b1.suplex && e.code === b1.suplex && !e.repeat) triggerSuplexLocal(1);
     if (e.code === p0FireKey() && !visualState[0].charging) {
-      if (Date.now() >= roundLockUntil && !playerInEnemyFire(0)) {
+      if (Date.now() >= roundLockUntil && !actionsBlocked(0)) {
         const p0 = localState.players[0];
         const a0 = p0.orbAmmo != null ? p0.orbAmmo : playerAmmoMax(p0);
-        if (a0 > 0) {
+        if (a0 > 0 && !orbOnCooldown(p0)) {
           p0.chargeStartAt = Date.now();
           visualState[0].charging = true;
         }
       }
     }
     if (mode === "multi" && e.code === p1FireKey() && !visualState[1].charging) {
-      if (Date.now() >= roundLockUntil && !playerInEnemyFire(1)) {
+      if (Date.now() >= roundLockUntil && !actionsBlocked(1)) {
         const pr = localState.players[1];
         const a1 = pr.orbAmmo != null ? pr.orbAmmo : playerAmmoMax(pr);
-        if (a1 > 0) {
+        if (a1 > 0 && !orbOnCooldown(pr)) {
           pr.chargeStartAt = Date.now();
           visualState[1].charging = true;
         }
@@ -5762,21 +7380,18 @@ window.addEventListener("keydown", (e) => {
   if (mode === "online" && socket && roomId) {
     const ok = onlineK();
     const controls = onlineControlsFromInput();
-    if (e.code === ok.melee && !e.repeat && !onlineIntermissionActive() && !playerInEnemyFire(playerIndex)) {
-      if (triggerSwing(playerIndex)) socket.emit("match:input", onlineInputPayload("melee", controls));
+    if (e.code === ok.melee && !e.repeat && !onlineIntermissionActive() && !actionsBlocked(playerIndex)) {
+      pressOnlineAttack(controls);
     }
-    if (e.code === ok.orb && !onlineIntermissionActive() && !playerInEnemyFire(playerIndex)) {
-      visualState[playerIndex].charging = true;
-      visualState[playerIndex].chargeKeyDownAt = Date.now();
-      socket.emit("match:input", onlineInputPayload("chargeStart", controls));
-    }
+    if (e.code === ok.orb && !e.repeat) pressOnlineOrb(controls);
+    if (ok.suplex && e.code === ok.suplex && !e.repeat) pressOnlineSuplex(controls);
     if (
       localState.players[playerIndex]?.fireBreath &&
       ok.fire &&
       e.code === ok.fire &&
       !e.repeat &&
       !onlineIntermissionActive() &&
-      !playerInEnemyFire(playerIndex)
+      !actionsBlocked(playerIndex)
     ) {
       socket.emit("match:input", onlineInputPayload("fireStart", controls));
     }
@@ -5787,7 +7402,7 @@ window.addEventListener("keydown", (e) => {
       e.code === ok.groundPound &&
       !e.repeat &&
       !onlineIntermissionActive() &&
-      !playerInEnemyFire(playerIndex)
+      !actionsBlocked(playerIndex)
     ) {
       triggerScreenShake();
       socket.emit("match:input", onlineInputPayload("groundPound", controls));
@@ -5799,7 +7414,7 @@ window.addEventListener("keydown", (e) => {
       e.code === ok.teleport &&
       !e.repeat &&
       !onlineIntermissionActive() &&
-      !playerInEnemyFire(playerIndex)
+      !actionsBlocked(playerIndex)
     ) {
       socket.emit("match:input", onlineInputPayload("teleport", controls));
     }
@@ -5809,15 +7424,21 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("keyup", (e) => {
   if (remapState.active) {
+    keys.delete(e.code);
     return;
   }
   if (localState.buffPickActive) {
-    e.preventDefault();
+    // Still forget released keys so fighters don't keep walking next round.
+    keys.delete(e.code);
+    if (mode === "online" && socket && roomId) socket.emit("match:input", onlineInputPayload(null, onlineControlsFromInput()));
+    if (e.code !== "Tab" && e.code !== "Space") e.preventDefault();
     return;
   }
   if (shouldPreventGameKey(e.code)) e.preventDefault();
   keys.delete(e.code);
   if (mode !== "online") {
+    if (e.code === keyBindings.p0.melee) releaseAttack(0);
+    if (mode === "multi" && e.code === keyBindings.p1.melee) releaseAttack(1);
     if (e.code === p0FireKey()) {
       const wasCharging = visualState[0].charging;
       const heldMs = Date.now() - localState.players[0].chargeStartAt;
@@ -5840,11 +7461,8 @@ window.addEventListener("keyup", (e) => {
   if (mode === "online" && socket && roomId) {
     const ok = onlineK();
     const controls = onlineControlsFromInput();
-    if (e.code === ok.orb && !onlineIntermissionActive()) {
-      const heldMs = Date.now() - (visualState[playerIndex].chargeKeyDownAt || Date.now());
-      visualState[playerIndex].charging = false;
-      socket.emit("match:input", onlineInputPayload("chargeRelease", controls));
-    }
+    if (e.code === ok.melee) releaseOnlineAttack(controls);
+    if (e.code === ok.orb) releaseOnlineOrb(controls);
     if (ok.fire && e.code === ok.fire) {
       socket.emit("match:input", onlineInputPayload("fireEnd", controls));
     }
@@ -5904,7 +7522,8 @@ function installMobileZoomGuards() {
     "touchend",
     (e) => {
       const target = e.target instanceof Element ? e.target : null;
-      if (!target || !target.closest("button, .touch-overlay, #gameCanvas")) return;
+      // Menu buttons rely on touch-action: manipulation, since blocking here would swallow quick taps.
+      if (!target || !target.closest(".touch-overlay, #gameCanvas")) return;
       const now = Date.now();
       if (now - lastTapAt < 420) {
         e.preventDefault();
@@ -5927,6 +7546,9 @@ function setupUI() {
       if (action === "attack") pad.attack = pressed;
       if (action === "orb") pad.orb = pressed;
       if (action === "fire") pad.fire = pressed;
+      if (action === "pound") pad.pound = pressed;
+      if (action === "warp") pad.warp = pressed;
+      if (action === "suplex") pad.suplex = pressed;
     };
 
     touchOverlayEl.querySelectorAll("[data-touch-action]").forEach((btn) => {
@@ -5964,15 +7586,15 @@ function setupUI() {
         const cy = rect.top + rect.height / 2;
         const rawDx = clientX - cx;
         const rawDy = clientY - cy;
-        // Visual stick offset stays in screen space; movement axes remap under CSS rotate.
+        // The stick is drawn inside the rotated layout, so both use local axes.
         const dist = Math.hypot(rawDx, rawDy);
         const scale = dist > JOY_RADIUS ? JOY_RADIUS / dist : 1;
         const clampedX = rawDx * scale;
         const clampedY = rawDy * scale;
-        if (stickEl) {
-          stickEl.style.transform = `translate(calc(-50% + ${clampedX}px), calc(-50% + ${clampedY}px))`;
-        }
         const axes = stickAxesFromClientDelta(clampedX, clampedY);
+        if (stickEl) {
+          stickEl.style.transform = `translate(calc(-50% + ${axes.x}px), calc(-50% + ${axes.y}px))`;
+        }
         const nx = axes.x / JOY_RADIUS;
         const ny = axes.y / JOY_RADIUS;
         const mag = Math.hypot(nx, ny);
@@ -6020,13 +7642,15 @@ function setupUI() {
   }
 
   document.getElementById("singleBtn").addEventListener("click", () => {
+    leaveOnline();
     mode = "single";
     setMatchStatus("Single player mode.");
     localReset();
-    setArcadeStep("character_p1");
+    setArcadeStep("difficulty");
     closeSettings();
   });
   document.getElementById("multiBtn").addEventListener("click", () => {
+    leaveOnline();
     mode = "multi";
     setMatchStatus("Local multiplayer (same keyboard).");
     localReset();
@@ -6034,11 +7658,14 @@ function setupUI() {
     closeSettings();
   });
   document.getElementById("onlineBtn").addEventListener("click", () => {
+    leaveOnline();
     mode = "online";
     closeSettings();
     setArcadeStep("character_p1");
   });
   document.getElementById("restartBtn").addEventListener("click", () => {
+    leaveOnline();
+    if (mode === "online") mode = "single";
     localReset();
     setArcadeStep("mode");
     closeSettings();
@@ -6112,12 +7739,19 @@ function setupUI() {
     e.stopPropagation();
     if (action === "next") setArcadeStep("mode");
     if (action === "single") {
+      leaveOnline();
       mode = "single";
       localReset();
       setMatchStatus("Single player mode.");
+      setArcadeStep("difficulty");
+    }
+    if (action.startsWith("bot_") && BOT_LEVELS[action.slice(4)]) {
+      botLevel = action.slice(4);
+      resetBotAdaptation();
       setArcadeStep("character_p1");
     }
     if (action === "multi") {
+      leaveOnline();
       mode = "multi";
       localReset();
       setMatchStatus("Local multiplayer (same keyboard).");
@@ -6142,22 +7776,54 @@ function setupUI() {
       } else {
         if (!weaponsForCharacter(loadout.character).some((opt) => opt.enabled && opt.id === optionId)) return;
         loadout.weapon = optionId;
-        if (touchState.enabled) {
-          const next = nextStepAfterWeapon(playerIdx);
-          if (next === "controls_online" || mode === "online") setupSocket();
-          else if (next.startsWith("character_") || next.startsWith("weapon_")) setArcadeStep(next);
-          else launchLocalRoundFromSetup();
-        } else {
-          setArcadeStep(nextStepAfterWeapon(playerIdx));
+        setArcadeStep(`ability_p${playerIdx + 1}`);
+      }
+    }
+    if (action === "select_ability") {
+      const playerIdx = Number(t?.dataset?.playerIdx ?? "0") || 0;
+      const loadout = activeLoadoutForPlayer(playerIdx);
+      const optionId = t?.dataset?.optionId || "";
+      if (optionId && !startingAbilityOffers(loadout).includes(optionId)) return;
+      if (loadout.pickingSecond) {
+        // The second click of a double-click shouldn't pick whatever appeared under the cursor.
+        if (performance.now() - (loadout.secondOpenedAt || 0) < 350) return;
+        if (optionId) loadout.abilities.push(optionId);
+        loadout.pickingSecond = false;
+      } else {
+        loadout.abilities = optionId ? [optionId] : [];
+        if (optionId && AddonCatalog.startingAbilitySlots(loadout.character) > 1) {
+          loadout.pickingSecond = true;
+          loadout.secondOpenedAt = performance.now();
+          renderStartingAbilityScreen(playerIdx);
+          return;
         }
       }
+      const next = nextStepAfterAbility(playerIdx);
+      if (!touchState.enabled || next.startsWith("character_")) setArcadeStep(next);
+      else if (mode === "online") enterOnlineFromSetup();
+      else launchLocalRoundFromSetup();
     }
     if (action === "loadout_back") {
       const playerIdx = Number(t?.dataset?.playerIdx ?? "0") || 0;
       const kind = t?.dataset?.kind || "character";
-      if (kind === "weapon") setArcadeStep(`character_p${playerIdx + 1}`);
-      else if (mode === "multi" && playerIdx === 1) setArcadeStep("weapon_p1");
-      else setArcadeStep("mode");
+      if (kind === "ability" && activeLoadoutForPlayer(playerIdx).pickingSecond) setArcadeStep(`ability_p${playerIdx + 1}`);
+      else if (kind === "ability") setArcadeStep(`weapon_p${playerIdx + 1}`);
+      else if (kind === "weapon") setArcadeStep(`character_p${playerIdx + 1}`);
+      else if (mode === "multi" && playerIdx === 1) setArcadeStep("ability_p1");
+      else setArcadeStep(mode === "single" ? "difficulty" : "mode");
+    }
+    if (action.startsWith("bind_saved_")) {
+      const target = action.slice("bind_saved_".length);
+      const saved = savedCustomBindings(target);
+      if (!saved) return;
+      const base = target === "online" ? defaultKeyBindings().online : defaultBindingsForPlayer(target === "p0" ? 0 : 1);
+      keyBindings[target] = { ...base, ...saved };
+      if (target !== "online") keyBindings[target].attack = saved.charge;
+      rememberCustomBindings(target);
+      saveKeyBindings();
+      if (target === "online") enterOnlineFromSetup();
+      else if (target === "p0" && mode === "multi") setArcadeStep("controls_p2");
+      else launchLocalRoundFromSetup();
     }
     if (action === "bind0_keep") {
       resetPlayerBindingsDefault(0);
@@ -6179,21 +7845,15 @@ function setupUI() {
     }
     if (action === "online_bind_keep") {
       resetOnlineBindingsDefault();
-      setupSocket();
+      enterOnlineFromSetup();
     }
     if (action === "online_bind_map") {
       startRemapWizardOnline();
     }
     if (action === "backMode") setArcadeStep("mode");
     if (action === "cancelOnline") {
-      if (socket) socket.disconnect();
-      socket = null;
-      roomId = null;
+      leaveOnline();
       mode = "single";
-      pendingInvites = [];
-      lobbyRoster = [];
-      myShareName = "";
-      myLobbyUserId = "";
       setMatchStatus("Disconnected from online.");
       setArcadeStep("mode");
     }
@@ -6247,6 +7907,9 @@ function setupUI() {
   const buffOverlay = document.getElementById("buffPickOverlay");
   if (buffOverlay) {
     buffOverlay.addEventListener("click", (e) => {
+      if (e.detail > 0 && e.target instanceof Element) e.target.closest(".swipe-picker-arrow")?.blur();
+    }, true);
+    buffOverlay.addEventListener("click", (e) => {
       const replaceBtn = e.target.closest("[data-replace-buff]");
       if (replaceBtn) {
         const replaceBuffId = replaceBtn.getAttribute("data-replace-buff");
@@ -6283,7 +7946,10 @@ async function loadAddonConfig() {
 }
 
 async function boot() {
+  const configLink = document.querySelector('a[href="/config"]');
+  if (configLink && isBundledApp()) configLink.href = `${gameServerOrigin()}/config`;
   loadKeyBindings();
+  loadPlayerLevel();
   await loadAddonConfig();
   if (ACCOUNT_AUTH_DISABLED) {
     profile.token = "";

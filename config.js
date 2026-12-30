@@ -99,7 +99,7 @@ function render() {
       const figure = document.createElement("figure");
       figure.className = "preview-card";
       const canvas = document.createElement("canvas");
-      canvas.width = 72;
+      canvas.width = 96;
       canvas.height = 120;
       Fighters.paintFighterPreview(canvas, entry.body, entry.color);
       const caption = document.createElement("span");
@@ -130,6 +130,7 @@ packListEl.addEventListener("change", () => {
 });
 
 saveBtn.addEventListener("click", async () => {
+  if (!live) return;
   readFormIntoLive();
   saveBtn.disabled = true;
   try {
@@ -151,6 +152,7 @@ saveBtn.addEventListener("click", async () => {
 });
 
 resetBtn.addEventListener("click", () => {
+  if (!live) return;
   live.selection = AddonCatalog.defaultSelection();
   render();
   setStatus("All add-ons checked. Save loadout to publish that.");

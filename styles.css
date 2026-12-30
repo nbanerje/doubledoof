@@ -450,6 +450,17 @@ button:hover {
   padding: 8px 14px;
   font-size: 1.1rem;
   letter-spacing: 0.03em;
+  /* Above the menus, so lobby errors and other messages stay visible. */
+  z-index: 14;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.play-stage:has(.arcade-overlay:not(.hidden)) .round-banner {
+  background: #0b1020;
 }
 
 .arcade-overlay {
@@ -1731,7 +1742,6 @@ html.safari-isl-active:not(.safari-is-locked) body {
 .app.safari-game-fixed .settings-drawer,
 .app.safari-game-fixed .settings-backdrop,
 .app.safari-game-fixed .touch-overlay,
-.app.safari-game-fixed .round-banner,
 .app.safari-game-fixed input,
 .app.safari-game-fixed button {
   pointer-events: auto !important;
@@ -1758,4 +1768,157 @@ html.safari-is-locked body {
   transform: none !important;
   overflow: hidden !important;
   pointer-events: auto !important;
+}
+
+/* Shrink the buttons so extra ability buttons still fit on screen. */
+#touchOverlay .touch-cluster:has(:is([data-touch-action="pound"], [data-touch-action="warp"], [data-touch-action="suplex"]):not(.hidden)) .touch-btn {
+  min-height: min(52px, 13vmin);
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* Starting ability picker */
+.arcade-card--wide:has(.ability-picker) {
+  max-height: 100%;
+  box-sizing: border-box;
+}
+
+.arcade-card:has(.ability-picker) .arcade-extra {
+  display: none;
+}
+
+.ability-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.ability-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.arcade-actions .ability-grid button.ability-tile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 10px;
+  text-align: center;
+}
+
+.arcade-actions .ability-grid button.ability-tile:hover,
+.arcade-actions .ability-grid button.ability-tile:focus-visible {
+  border-color: #facc15;
+}
+
+.ability-icon {
+  font-size: 2.2rem;
+  line-height: 1;
+}
+
+.ability-name {
+  font-size: 1.05rem;
+}
+
+.ability-desc {
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.35;
+  color: #c8d9ff;
+}
+
+.ability-footer {
+  display: flex;
+  gap: 8px;
+}
+
+.arcade-actions .ability-footer button {
+  min-width: 0;
+  flex: 1;
+}
+
+@media (pointer: coarse), (max-height: 520px) {
+  .arcade-actions .ability-grid button.ability-tile {
+    gap: 4px;
+    padding: 8px 6px;
+  }
+
+  .ability-icon {
+    font-size: 1.6rem;
+  }
+
+  .ability-name {
+    font-size: 0.9rem;
+  }
+
+  .ability-desc {
+    font-size: 0.72rem;
+  }
+}
+
+#touchOverlay .touch-cluster.touch-cluster--fit {
+  gap: 5px;
+}
+
+#touchOverlay .touch-cluster.touch-cluster--fit .touch-btn {
+  min-height: 0;
+  height: var(--touch-fit-h);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* Keep carousel cards from squeezing their contents on top of each other. */
+.arcade-card--carousel > * {
+  flex-shrink: 0;
+}
+
+/* On smaller desktop windows the game area is too short for the menus, so let them use the window. */
+@media (pointer: fine) and (max-width: 1100px), (pointer: fine) and (max-height: 640px) {
+  .arcade-overlay,
+  .buff-pick-overlay {
+    position: fixed;
+    inset: 0;
+    padding: 10px;
+    border-radius: 0;
+  }
+
+  .arcade-card,
+  .arcade-card--wide,
+  .arcade-card--carousel,
+  .buff-pick-shell {
+    box-sizing: border-box;
+    max-height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+@media (pointer: fine) and (max-height: 640px) {
+  .arcade-card--carousel,
+  .buff-pick-shell {
+    padding: 10px 14px;
+  }
+
+  .arcade-card--carousel .arcade-extra,
+  .arcade-card--carousel .swipe-picker-meta,
+  .buff-pick-shell .swipe-picker-meta {
+    display: none;
+  }
+
+  .arcade-card--carousel h2,
+  .arcade-card--carousel p,
+  .buff-pick-shell h3,
+  .buff-pick-shell > p {
+    margin-bottom: 4px;
+  }
+
+  .arcade-card--carousel .char-tile-preview--character,
+  .arcade-card--carousel .char-tile-preview--weapon {
+    width: 72px;
+    height: 80px;
+  }
 }

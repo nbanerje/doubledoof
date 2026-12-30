@@ -19,7 +19,7 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Press+Start+2P&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=28" />
+    <link rel="stylesheet" href="./styles.css?v=34" />
   </head>
   <body>
     <!-- Playgama / ISL Safari landscape fullscreen shell -->
@@ -39,7 +39,7 @@
           <div class="buff-pick-shell">
             <h3 id="buffPickTitle">Pick a comeback buff</h3>
             <p id="buffPickTimer" class="buff-pick-timer" aria-live="polite">8</p>
-            <p id="buffPickSub">Choose a power. The cards stay up until you pick or the timer ends.</p>
+            <p id="buffPickSub">Choose a power. The cards stay up until you pick.</p>
             <div class="buff-pick-stage">
               <div class="buff-pick-buttons" id="buffPickButtons"></div>
             </div>
@@ -67,6 +67,9 @@
             <button type="button" data-touch-player="0" data-touch-action="attack" class="touch-btn touch-btn--attack">Melee</button>
             <button type="button" data-touch-player="0" data-touch-action="orb" class="touch-btn touch-btn--attack">Orb</button>
             <button type="button" data-touch-player="0" data-touch-action="fire" class="touch-btn touch-btn--attack touch-btn--fire hidden">Fire</button>
+            <button type="button" data-touch-player="0" data-touch-action="pound" class="touch-btn touch-btn--attack hidden">Pound</button>
+            <button type="button" data-touch-player="0" data-touch-action="warp" class="touch-btn touch-btn--attack hidden">Warp</button>
+            <button type="button" data-touch-player="0" data-touch-action="suplex" class="touch-btn touch-btn--attack hidden">Suplex</button>
           </div>
           <div class="touch-cluster touch-p1-actions touch-p2-only">
             <span class="touch-pad-label" aria-hidden="true">Red</span>
@@ -74,6 +77,9 @@
             <button type="button" data-touch-player="1" data-touch-action="attack" class="touch-btn touch-btn--attack">Melee</button>
             <button type="button" data-touch-player="1" data-touch-action="orb" class="touch-btn touch-btn--attack">Orb</button>
             <button type="button" data-touch-player="1" data-touch-action="fire" class="touch-btn touch-btn--attack touch-btn--fire hidden">Fire</button>
+            <button type="button" data-touch-player="1" data-touch-action="pound" class="touch-btn touch-btn--attack hidden">Pound</button>
+            <button type="button" data-touch-player="1" data-touch-action="warp" class="touch-btn touch-btn--attack hidden">Warp</button>
+            <button type="button" data-touch-player="1" data-touch-action="suplex" class="touch-btn touch-btn--attack hidden">Suplex</button>
           </div>
           <div class="touch-cluster touch-p1-move touch-p2-only">
             <div id="touchJoystickP1" class="touch-joystick touch-joystick--p1" data-touch-player="1" aria-label="Red movement">
@@ -126,7 +132,7 @@
         <p class="keys">
           <a href="/config">Add-on config</a> chooses which character colors and weapons are in the game. No login.<br />
           After choosing a mode, each player can remap move, jump, melee, and charge (shoot) keys. Bindings save in this browser.<br />
-          Local: P2 defaults to Comma (melee) and Down (charge). After a round, the loser has 8 seconds on a countdown to pick a buff. Charge orb has no hold delay, builds faster, and slows your fall while airborne. Online: quick tap still melees; hold charges faster.
+          Local: P2 defaults to Comma (melee) and Down (charge). After a round, the loser has unlimited time to pick a buff. Charge orb has no hold delay and builds faster.
         </p>
       </aside>
     </main>
@@ -135,9 +141,9 @@
       <p>Tap here or scroll down to hide the browser bars</p>
     </div>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="./addonCatalog.js?v=1"></script>
-    <script src="./fighters.js?v=3"></script>
+    <script src="./addonCatalog.js?v=24"></script>
+    <script src="./fighters.js?v=11"></script>
     <script src="./safariFullscreen.js?v=3"></script>
-    <script src="./game.js?v=43"></script>
+    <script src="./game.js?v=84"></script>
   </body>
   </html>
