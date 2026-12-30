@@ -3,3 +3,4 @@ node_modules
 npm-debug.log*
 ios/build/
 **/xcuserdata/
+.DS_Store
