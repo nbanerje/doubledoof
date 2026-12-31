@@ -510,6 +510,7 @@ const MELEE_KNOCKBACK_VX = 50;
 const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_VX = 70;
 const STAFF_COOLDOWN_MS = 800;
+const STAFF_RANGE_SCALE = 1.5;
 const STAFF_SWING_DURATION_MS = 220;
 const SWORD_COOLDOWN_MS = 0;
 const MIN_MELEE_COOLDOWN_MS = 300;
@@ -1646,7 +1647,7 @@ function characterPowerText(opt) {
     return `${lock}Cobra fighter with +${AddonCatalog.SNAKE_FIGHTER.bonusHp} max health, or +${AddonCatalog.SNAKE_FIGHTER.snakeBonusHp} with the Snake weapon. Starts every match with two abilities. Uses the sword, staff, or Snake weapon.`;
   }
   if (opt.id === "knight") {
-    return "Balanced fighter. Sword is a fast 8-damage swing with no cooldown. Staff hits for 15, knocks harder, and recovers slower. Comeback cards add the special powers.";
+    return "Balanced fighter. Sword is a fast 8-damage swing with no cooldown. Staff hits for 15, knocks harder, reaches farther, and recovers slower. Comeback cards add the special powers.";
   }
   if (opt.id === "dragon") {
     return "Fire-aligned fighter with the same sword and staff. After a loss, Fire Breath is offered more often, and only Dragon can take it: hold to breathe flame that damages and slows.";
@@ -2444,7 +2445,7 @@ function weaponStatsForId(id) {
       knockback: STAFF_KNOCKBACK_VX,
       cooldownMs: STAFF_COOLDOWN_MS,
       swingDurationMs: STAFF_SWING_DURATION_MS,
-      rangeScale: 1,
+      rangeScale: STAFF_RANGE_SCALE,
       frames: STAFF_SWING_FRAMES,
     };
   }

@@ -77,6 +77,7 @@ const MELEE_KNOCKBACK_PX = 50;
 const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_PX = 70;
 const STAFF_COOLDOWN_MS = 800;
+const STAFF_RANGE_SCALE = 1.5;
 const SWORD_COOLDOWN_MS = 0;
 const SWORD_SWING_MS = 160;
 const MIN_MELEE_COOLDOWN_MS = 300;
@@ -308,7 +309,7 @@ function weaponStatsForId(id) {
   const addonWeapon = weaponStatsForAddon(id);
   if (addonWeapon) return addonWeapon;
   if (id === "staff") {
-    return { id: "staff", damage: STAFF_DAMAGE, knockback: STAFF_KNOCKBACK_PX, cooldownMs: STAFF_COOLDOWN_MS, rangeScale: 1 };
+    return { id: "staff", damage: STAFF_DAMAGE, knockback: STAFF_KNOCKBACK_PX, cooldownMs: STAFF_COOLDOWN_MS, rangeScale: STAFF_RANGE_SCALE };
   }
   return { id: "sword", damage: 8, knockback: MELEE_KNOCKBACK_PX, cooldownMs: SWORD_COOLDOWN_MS, swingDurationMs: SWORD_SWING_MS, rangeScale: 1 };
 }
