@@ -2225,7 +2225,7 @@ function renderLoadoutSelectScreen(kind, playerIdx) {
         desc.textContent = stats?.id === "bow"
           ? bowStatsText(stats)
           : stats?.id === "snake"
-          ? `${opt.enabled ? "" : `Unlocks at Level ${AddonCatalog.SNAKE_WEAPON.unlockLevel}. `}${stats.bonusOverOpponent} more damage than your opponent's weapon, +${AddonCatalog.SNAKE_WEAPON.bonusHp} max health, ${stats.cooldownMs}ms cooldown, ${stats.rangeScale.toFixed(2)}× reach`
+          ? `${opt.enabled ? "" : `Unlocks at Level ${AddonCatalog.SNAKE_WEAPON.unlockLevel}. `}${stats.bonusOverOpponent} more damage than your opponent's weapon, +${AddonCatalog.SNAKE_WEAPON.bonusHp} max health, ${AddonCatalog.SNAKE_COOLDOWN_UNDER}ms less cooldown than your opponent's weapon, ${stats.rangeScale.toFixed(2)}× reach`
           : stats
           ? `${stats.damage} damage` +
             (stats.cooldownMs ? `, ${stats.cooldownMs}ms cooldown` : "") +
@@ -2419,7 +2419,19 @@ function bowStatsText(stats) {
 function meleeCooldownMs(weaponStats, cdMult, swingScale = 1) {
   const scaled = Math.round((weaponStats.cooldownMs || 0) * (cdMult || 1));
   if (scaled <= 0) return Math.max(1, Math.round((weaponStats.swingDurationMs || SWING_DURATION_MS) * swingScale));
+  // The Snake stays under the opponent's recovery, so its wait can sit below the usual floor.
+  if (weaponStats.id === "snake") return Math.max(1, scaled);
   return Math.max(MIN_MELEE_COOLDOWN_MS, scaled);
+}
+
+/** Weapon stats with the Snake's cooldown set from the opponent's weapon. */
+function combatWeaponStats(idx, p) {
+  const stats = weaponStatsForId(selectedWeaponForPlayer(idx, p));
+  if (stats.id !== "snake" || !window.AddonCatalog) return stats;
+  const oppIdx = idx === 0 ? 1 : 0;
+  const opp = localState.players[oppIdx];
+  const oppStats = weaponStatsForId(selectedWeaponForPlayer(oppIdx, opp));
+  return { ...stats, cooldownMs: AddonCatalog.weaponCooldown(stats, oppStats) };
 }
 
 function weaponStatsForId(id) {
@@ -2753,6 +2765,14 @@ let cheatRedThousandHp = false;
 let cheatBlueMeleeBurstHits = 0;
 let cheatBlueMeleeBurstPendingOnlineHits = 0;
 const CHEAT_RED_MAX_HP = 1000;
+const CHEAT_WIN_HP = 50;
+const CHEAT_WIN_GAP_MS = 4000;
+/** Letters of "WIN" typed so far. */
+let cheatWinBuffer = "";
+let cheatWinLastKeyAt = 0;
+let cheatWinArmed = false;
+/** Bonus health typed before a match, applied when the next one starts. */
+let cheatWinPendingHp = 0;
 const CHEAT_BLUE_MELEE_BURST_DAMAGE = 1000;
 const CHEAT_BLUE_MELEE_BURST_HITS = 5;
 let socket = null;
@@ -2898,6 +2918,7 @@ function launchLocalRoundFromSetup() {
     p.orbAmmo = playerAmmoMax(p);
   });
   const botAbility = grantLocalStartingAbilities();
+  applyPendingCheatWinHp();
   hideArcadeOverlay();
   startLocalRoundCountdown();
   if (botAbility) showBanner(`Bot starts with ${BUFF_DEFS[botAbility].name}`, 2500);
@@ -3553,7 +3574,7 @@ function drawMeleeSwingIndicator(p, v, baseY) {
   } else if (weapon === "staff" && staffSlap?.frames?.length >= STAFF_SWING_FRAMES) {
     // Frame 0 is the straight staff with its tip on the left, so flip it to point forward.
     const bl = staffSlap.frames[0];
-    const s = 64 / Math.max(1, bl.cw);
+    const s = Math.min(48, 64) / Math.max(1, bl.cw);
     const w = bl.cw * s;
     const h = bl.ch * s;
     ctx.save();
@@ -3568,8 +3589,15 @@ function drawMeleeSwingIndicator(p, v, baseY) {
     const s = Math.max(1.85, 17 / bl.ch) / 13.2;
     const duelistSwordMult =
       p.meleeRangeScale != null && p.meleeRangeScale >= 2 ? 2 : 1;
-    const w = bl.cw * s * Math.max(duelistSwordMult, p.meleeRangeScale || 1);
-    const h = bl.ch * s * duelistSwordMult;
+    let w = bl.cw * s * Math.max(duelistSwordMult, p.meleeRangeScale || 1);
+    let h = bl.ch * s * duelistSwordMult;
+    // Keep the drawn sword shorter than the fighter, even when Duelist lengthens the swing.
+    const swordLongest = Math.max(w, h);
+    if (swordLongest > 52) {
+      const fit = 52 / swordLongest;
+      w *= fit;
+      h *= fit;
+    }
     ctx.save();
     ctx.translate(handX, handY);
     ctx.scale(fac, 1);
@@ -4053,7 +4081,7 @@ function drawShootMuzzleWorld(p, v, cx, feetY) {
 
 function playerMaxHp(p) {
   // Online, the server's maxHealth already includes the weapon bonus.
-  return (p.maxHealth != null ? p.maxHealth : DEFAULT_MAX_HP) + (p.weaponHp || 0);
+  return (p.maxHealth != null ? p.maxHealth : DEFAULT_MAX_HP) + (p.weaponHp || 0) + (p.cheatHp || 0);
 }
 
 function playerAmmoMax(p) {
@@ -5068,7 +5096,7 @@ function doMelee(attackerIdx, heldMs = 0) {
   if (actionsBlocked(attackerIdx)) return false;
   const attacker = localState.players[attackerIdx];
   const t0 = Date.now();
-  const weaponStats = weaponStatsForId(selectedWeaponForPlayer(attackerIdx, attacker));
+  const weaponStats = combatWeaponStats(attackerIdx, attacker);
   const cdMult = attacker.meleeCooldownMult != null ? attacker.meleeCooldownMult : 1;
   const isBow = weaponStats.id === "bow";
   const swingScale = !isBow && attacker.meleeSwingScale != null ? attacker.meleeSwingScale : 1;
@@ -5095,7 +5123,7 @@ function triggerSwing(idx) {
   if (localState.crownCeremony) return false;
   const p = localState.players[idx];
   const t0 = Date.now();
-  const weaponStats = weaponStatsForId(selectedWeaponForPlayer(idx, p));
+  const weaponStats = combatWeaponStats(idx, p);
   const cdMult = p.meleeCooldownMult != null ? p.meleeCooldownMult : 1;
   const swingScale = p.meleeSwingScale != null ? p.meleeSwingScale : 1;
   const cooldownMs = meleeCooldownMs(weaponStats, cdMult, swingScale);
@@ -5229,6 +5257,7 @@ function clearBowCharges() {
 function clearCombatBuffsFromPlayers() {
   for (const p of localState.players) {
     delete p.maxHealth;
+    delete p.cheatHp;
     delete p.tripleShot;
     delete p.burstCount;
     delete p.damageMult;
@@ -5372,6 +5401,66 @@ function tryRedThousandHpCheatFromKeydown(e) {
     cheatRedDigitBuffer = "";
     applyBlueMeleeBurstCheat();
   }
+}
+
+function addCheatWinHp(p, amount) {
+  p.cheatHp = (p.cheatHp || 0) + amount;
+  // A knocked-out fighter gets the bonus when the next round refills health.
+  if (p.health > 0) p.health = Math.min(playerMaxHp(p), p.health + amount);
+}
+
+function applyCheatWinHp() {
+  const inMatch = overlayEl.classList.contains("hidden") || localState.buffPickActive;
+  if (mode === "online" && socket && roomId && inMatch) {
+    socket.emit("cheat:win_hp", { hp: CHEAT_WIN_HP });
+  } else if (mode !== "online" && inMatch) {
+    addCheatWinHp(localState.players[0], CHEAT_WIN_HP);
+  } else {
+    cheatWinPendingHp += CHEAT_WIN_HP;
+  }
+  showBanner(`${mode === "online" ? "You" : "Blue"} +${CHEAT_WIN_HP} HP`, 2000);
+}
+
+function applyPendingCheatWinHp() {
+  if (!cheatWinPendingHp) return;
+  addCheatWinHp(localState.players[0], cheatWinPendingHp);
+  cheatWinPendingHp = 0;
+}
+
+/**
+ * Type W, I, N while holding Shift, or right after tapping Shift.
+ * Returns true when the key belongs to the code and shouldn't also play the game.
+ */
+function tryWinCheatFromKeydown(e) {
+  if (remapState.active || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const now = Date.now();
+  if (now - cheatWinLastKeyAt > CHEAT_WIN_GAP_MS) {
+    cheatWinBuffer = "";
+    cheatWinArmed = false;
+  }
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+    cheatWinArmed = !bindingCodesFlat().has(e.code);
+    cheatWinLastKeyAt = now;
+    return false;
+  }
+  if (!e.shiftKey && !cheatWinArmed) {
+    cheatWinBuffer = "";
+    return false;
+  }
+  const letter = /^Key[A-Z]$/.test(e.code || "") ? e.code.slice(3) : "";
+  const next = cheatWinBuffer + letter;
+  cheatWinBuffer = letter && "WIN".startsWith(next) ? next : letter === "W" ? "W" : "";
+  cheatWinLastKeyAt = now;
+  if (!cheatWinBuffer) {
+    cheatWinArmed = false;
+    return false;
+  }
+  if (cheatWinBuffer === "WIN") {
+    cheatWinBuffer = "";
+    cheatWinArmed = false;
+    applyCheatWinHp();
+  }
+  return !!e.shiftKey;
 }
 
 function syncRedThousandHpAfterLocalReset() {
@@ -6199,8 +6288,9 @@ function showBuffPickOverlay(loserIdx, forcedTriplet = null) {
           id === "suplex"
             ? `Suplex damage goes up to ${AddonCatalog.suplexDamage(owner) + AddonCatalog.SUPLEX_STACK_DAMAGE}`
             : BUFF_STACK_TEXT[id] || base;
-        const stats = weaponStatsForId(selectedWeaponForPlayer(loserIdx, owner));
-        const faster = stats.cooldownMs * (owner.meleeCooldownMult || 1) > MIN_MELEE_COOLDOWN_MS;
+        const stats = combatWeaponStats(loserIdx, owner);
+        const floor = stats.id === "snake" ? 1 : MIN_MELEE_COOLDOWN_MS;
+        const faster = stats.cooldownMs * (owner.meleeCooldownMult || 1) > floor;
         desc = `Stack it: ${gain}.${faster ? " Also faster attacks." : ""}`;
       }
       return {
@@ -6409,6 +6499,7 @@ function startNextLocalMatch() {
   clearCombatBuffsFromPlayers();
   syncRedThousandHpAfterLocalReset();
   grantLocalStartingAbilities();
+  applyPendingCheatWinHp();
   localState.levelIndex = nextLevelIndex(localState.levelIndex);
   healPlayerToCap(p1);
   healPlayerToCap(p2);
@@ -7136,6 +7227,10 @@ function setupSocket() {
       socket.emit("cheat:blue_melee_burst", { hits: cheatBlueMeleeBurstPendingOnlineHits });
       cheatBlueMeleeBurstPendingOnlineHits = 0;
     }
+    if (cheatWinPendingHp > 0) {
+      socket.emit("cheat:win_hp", { hp: cheatWinPendingHp });
+      cheatWinPendingHp = 0;
+    }
     showBanner(playerIndex === 0 ? "You’re blue (host)" : "You’re red — fight!");
     setMatchStatus(`Online · ${roomId.slice(0, 8)}…`);
     hideArcadeOverlay();
@@ -7403,6 +7498,10 @@ function onlineIntermissionActive() {
 window.addEventListener("keydown", (e) => {
   if (isTypingInFormField()) return;
   tryRedThousandHpCheatFromKeydown(e);
+  if (tryWinCheatFromKeydown(e)) {
+    e.preventDefault();
+    return;
+  }
   if (remapState.active) {
     return;
   }

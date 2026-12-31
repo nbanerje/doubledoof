@@ -120,6 +120,8 @@
   const ART_PX = 2;
   /** Shared on-screen height for every fighter; matches PLAYER_DRAW_H in game.js. */
   const FIGHTER_DRAW_H = 72;
+  /** Weapons stay shorter than the shortest fighter, Funus at 60. */
+  const WEAPON_MAX_DRAW = 52;
   const OUTLINE = [24, 20, 30];
 
   function rgb(hex) {
@@ -709,7 +711,11 @@
     if (!sprite) return;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    const unit = ART_PX * (AddonCatalog.weaponStatsForAddon(weaponId)?.size || 1);
+    const size = AddonCatalog.weaponStatsForAddon(weaponId)?.size || 1;
+    const bounds = spriteBounds(sprite);
+    const raw = ART_PX * size;
+    const longest = Math.max(bounds.w, bounds.h) * raw;
+    const unit = longest > WEAPON_MAX_DRAW ? raw * (WEAPON_MAX_DRAW / longest) : raw;
     ctx.drawImage(sprite, -WEAPON_OX * unit, -WEAPON_OY * unit, sprite.width * unit, sprite.height * unit);
     ctx.restore();
   }

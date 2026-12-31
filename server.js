@@ -14,6 +14,7 @@ const {
   sanitizeSelection,
   defaultSelection,
   weaponStatsForAddon,
+  weaponCooldown,
   createVolley,
   stepArrow,
   BOW_BUFFS,
@@ -91,6 +92,8 @@ const FREEZE_HIT_ROOT_MS = 1600;
 const FREEZE_TRAIL_ORB_OFFSET = 26;
 const CHEAT_BLUE_MELEE_BURST_DAMAGE = 1000;
 const CHEAT_BLUE_MELEE_BURST_HITS = 5;
+const CHEAT_WIN_HP = 50;
+const CHEAT_WIN_HP_LIMIT = 1000;
 const VIEW_W = 1040;
 const FLOOR_Y = 520;
 const PLATFORM_RAISE_PX = 40;
@@ -410,7 +413,7 @@ function chargedShotFromHeldMs(heldMs) {
 }
 
 function playerMaxHp(p) {
-  return (p.maxHealth != null && p.maxHealth > 0 ? p.maxHealth : 100) + loadoutBonusHp(p.character, p.weapon);
+  return (p.maxHealth != null && p.maxHealth > 0 ? p.maxHealth : 100) + loadoutBonusHp(p.character, p.weapon) + (p.cheatHp || 0);
 }
 
 function playerAmmoMax(p) {
@@ -995,7 +998,12 @@ function attachGuestToRoom(roomId, guestUserId, guestSocketId) {
     return { ok: false, reason: "Opponent is already connected" };
   }
   // Anything the host did against the empty slot while waiting doesn't count.
+  const hostCheatHp = room.players[0].cheatHp;
   resetOnlineMatch(room);
+  if (hostCheatHp) {
+    room.players[0].cheatHp = hostCheatHp;
+    room.players[0].health = playerMaxHp(room.players[0]);
+  }
   room.roundResult = null;
   room.players[1].id = guestUserId;
   room.players[1].socketId = guestSocketId;
@@ -2038,6 +2046,18 @@ io.on("connection", (socket) => {
       room.blueMeleeBurstHits = (room.blueMeleeBurstHits || 0) + grant;
     });
 
+    socket.on("cheat:win_hp", (payload) => {
+      const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
+      if (!room) return;
+      const player = room.players.find((p) => p.socketId === socket.id);
+      const parsed = Math.floor(Number(payload?.hp));
+      const asked = parsed > 0 ? parsed : CHEAT_WIN_HP;
+      const grant = Math.min(asked, CHEAT_WIN_HP_LIMIT - (player.cheatHp || 0));
+      if (grant <= 0) return;
+      player.cheatHp = (player.cheatHp || 0) + grant;
+      if (player.health > 0) player.health = Math.min(playerMaxHp(player), player.health + grant);
+    });
+
     socket.on("match:again", () => {
       const room = [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
       if (!room || !room.matchOver) return;
@@ -2102,12 +2122,17 @@ io.on("connection", (socket) => {
         const bowHeldMs = player.bowChargeStart ? Date.now() - player.bowChargeStart : 0;
         player.bowChargeStart = 0;
         if (attackerInFire) return;
-        const weaponStats = weaponStatsForId(player.weapon);
+        const rawStats = weaponStatsForId(player.weapon);
+        const weaponStats = rawStats.id === "snake"
+          ? { ...rawStats, cooldownMs: weaponCooldown(rawStats, weaponStatsForId(enemy?.weapon)) }
+          : rawStats;
         const cdMult = player.meleeCooldownMult != null ? player.meleeCooldownMult : 1;
         const scaledCooldown = Math.round((weaponStats.cooldownMs || 0) * cdMult);
         const swingScale = player.meleeSwingScale != null ? player.meleeSwingScale : 1;
         const cooldownMs = scaledCooldown <= 0
           ? Math.max(1, Math.round((weaponStats.swingDurationMs || SWORD_SWING_MS) * swingScale))
+          : weaponStats.id === "snake"
+          ? Math.max(1, scaledCooldown)
           : Math.max(MIN_MELEE_COOLDOWN_MS, scaledCooldown);
         const now = Date.now();
         // Small allowance for network jitter between two inputs.

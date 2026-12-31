@@ -205,6 +205,26 @@
     return opponentStats.damage + weaponStats.bonusOverOpponent;
   }
 
+  /** The Snake recovers this many ms sooner than the opponent's weapon. */
+  const SNAKE_COOLDOWN_UNDER = 100;
+
+  function recoveryMs(stats) {
+    const cooldown = stats?.cooldownMs || 0;
+    if (cooldown <= 0) return stats?.swingDurationMs || 160;
+    return cooldown;
+  }
+
+  /**
+   * Attack wait for a weapon. The Snake recovers 100ms sooner than the opponent's
+   * weapon. When both fighters carry a Snake, the listed 600ms cooldown applies.
+   */
+  function weaponCooldown(weaponStats, opponentStats) {
+    if (!weaponStats || weaponStats.id !== "snake" || !opponentStats || opponentStats.id === "snake") {
+      return weaponStats?.cooldownMs || 0;
+    }
+    return Math.max(1, recoveryMs(opponentStats) - SNAKE_COOLDOWN_UNDER);
+  }
+
   const BOW_MAX_CHARGE_MS = 5000;
   const BOW_MAX_DAMAGE = 40;
 
@@ -687,6 +707,33 @@
     return s.state === "crawl" ? { x: s.x - 28, y: s.y - 16, w: 56, h: 16 } : { x: s.x - 10, y: s.y - 56, w: 20, h: 56 };
   }
 
+  /** Nearest living fighter. Dropped snakes chase this target instead of falling straight down. */
+  function snakePrey(s, players, bodyW) {
+    let best = null;
+    let bestD = Infinity;
+    for (const p of players) {
+      if (!p || p.health <= 0) continue;
+      const d = Math.abs(p.x + bodyW / 2 - s.x);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  function chaseSnake(s, players, bodyW, viewW, speed) {
+    const prey = snakePrey(s, players, bodyW);
+    if (!prey) return false;
+    const dx = prey.x + bodyW / 2 - s.x;
+    if (Math.abs(dx) > 3) {
+      s.dir = dx > 0 ? 1 : -1;
+      s.x += s.dir * Math.min(speed, Math.abs(dx));
+    }
+    s.x = Math.max(30, Math.min(viewW - 30, s.x));
+    return true;
+  }
+
   /** Advances the snakes one 60 Hz step. `s.x` is the center and `s.y` the bottom of each snake. */
   function stepSnakes(snakes, dtMs, players, platforms, world) {
     const { bodyW, bodyH, floorY, viewW, maxHp } = world;
@@ -698,6 +745,8 @@
         s.state = "fall";
       }
       if (s.state === "fall") {
+        // Drop toward a fighter instead of falling straight down.
+        chaseSnake(s, players, bodyW, viewW, 3.2);
         const before = s.y;
         s.vy = Math.min(9, s.vy + 0.3);
         s.y += s.vy;
@@ -708,10 +757,12 @@
           s.state = "crawl";
         }
       } else {
-        s.x += s.dir * 1.6;
-        if (s.x < 30 || s.x > viewW - 30) {
-          s.x = Math.max(30, Math.min(viewW - 30, s.x));
-          s.dir = -s.dir;
+        if (!chaseSnake(s, players, bodyW, viewW, 2.1)) {
+          s.x += s.dir * 1.6;
+          if (s.x < 30 || s.x > viewW - 30) {
+            s.x = Math.max(30, Math.min(viewW - 30, s.x));
+            s.dir = -s.dir;
+          }
         }
         if (groundBelow(s.x - 10, s.y, platforms, 20, floorY) > s.y) s.state = "fall";
       }
@@ -891,6 +942,8 @@
     SNAKE_FIGHTER,
     startingAbilitySlots,
     weaponDamage,
+    SNAKE_COOLDOWN_UNDER,
+    weaponCooldown,
     weaponBonusHp,
     loadoutBonusHp,
     characterAllowed,
