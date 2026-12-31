@@ -511,6 +511,8 @@ const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_VX = 70;
 const STAFF_COOLDOWN_MS = 800;
 const STAFF_RANGE_SCALE = 1.5;
+/** Extra reach lasts only for the staff swing, then returns to STAFF_RANGE_SCALE. */
+const STAFF_SWING_RANGE_SCALE = 2.25;
 const STAFF_SWING_DURATION_MS = 220;
 const SWORD_COOLDOWN_MS = 0;
 const MIN_MELEE_COOLDOWN_MS = 300;
@@ -1647,7 +1649,7 @@ function characterPowerText(opt) {
     return `${lock}Cobra fighter with +${AddonCatalog.SNAKE_FIGHTER.bonusHp} max health, or +${AddonCatalog.SNAKE_FIGHTER.snakeBonusHp} with the Snake weapon. Starts every match with two abilities. Uses the sword, staff, or Snake weapon.`;
   }
   if (opt.id === "knight") {
-    return "Balanced fighter. Sword is a fast 8-damage swing with no cooldown. Staff hits for 15, knocks harder, reaches farther, and recovers slower. Comeback cards add the special powers.";
+    return "Balanced fighter. Sword is a fast 8-damage swing with no cooldown. Staff hits for 15, knocks harder, reaches farther during a swing, and recovers slower. Comeback cards add the special powers.";
   }
   if (opt.id === "dragon") {
     return "Fire-aligned fighter with the same sword and staff. After a loss, Fire Breath is offered more often, and only Dragon can take it: hold to breathe flame that damages and slows.";
@@ -2230,7 +2232,9 @@ function renderLoadoutSelectScreen(kind, playerIdx) {
           : stats
           ? `${stats.damage} damage` +
             (stats.cooldownMs ? `, ${stats.cooldownMs}ms cooldown` : "") +
-            (stats.rangeScale && stats.rangeScale !== 1 ? `, ${Number(stats.rangeScale).toFixed(2)}× reach` : "")
+            (stats.id === "staff"
+              ? `, ${Number(stats.rangeScale).toFixed(2)}× reach, ${STAFF_SWING_RANGE_SCALE.toFixed(2)}× during a swing`
+              : stats.rangeScale && stats.rangeScale !== 1 ? `, ${Number(stats.rangeScale).toFixed(2)}× reach` : "")
           : opt.label;
         copy.appendChild(desc);
       }
@@ -2433,6 +2437,12 @@ function combatWeaponStats(idx, p) {
   const opp = localState.players[oppIdx];
   const oppStats = weaponStatsForId(selectedWeaponForPlayer(oppIdx, opp));
   return { ...stats, cooldownMs: AddonCatalog.weaponCooldown(stats, oppStats) };
+}
+
+/** Staff reach grows only while that swing is out. */
+function staffSwingStats(stats) {
+  if (!stats || stats.id !== "staff") return stats;
+  return { ...stats, rangeScale: STAFF_SWING_RANGE_SCALE };
 }
 
 function weaponStatsForId(id) {
@@ -3547,7 +3557,7 @@ function drawMeleeSwingIndicator(p, v, baseY) {
     return;
   }
   const hy = Math.floor(baseY + 24);
-  const weaponStats = weaponStatsForId(weapon);
+  const weaponStats = staffSwingStats(weaponStatsForId(weapon));
   const reach = AddonCatalog.meleeReach(p, weaponStats);
   const active = swingT > 0.12 && swingT < 0.62;
   const steps = Math.ceil(reach / 3);
@@ -4884,7 +4894,7 @@ function processMeleeSwordHits() {
     const def = localState.players[1 - ai];
     const swingT = (tNow - vA.attackStartAt) / Math.max(1, vA.swingDurationMs || SWING_DURATION_MS);
     if (swingT < 0.12 || swingT > 0.62) continue;
-    const stats = weaponStatsForId(selectedWeaponForPlayer(ai, at));
+    const stats = staffSwingStats(weaponStatsForId(selectedWeaponForPlayer(ai, at)));
     // One swing can keep overlapping a snake, but it only counts as one hit.
     AddonCatalog.killSnakesIn(
       localState.snakes,
@@ -6701,7 +6711,7 @@ function updateBot(human, cpu, moveSpeed, rooted, now) {
   const dy = human.y - cpu.y;
   const level = Math.abs(dy) < PLAYER_BODY_H && !platformBlocksHit(cpu, human);
   const bow = hasBow(1);
-  const stats = weaponStatsForId(selectedWeaponForPlayer(1, cpu));
+  const stats = staffSwingStats(weaponStatsForId(selectedWeaponForPlayer(1, cpu)));
   const reach = AddonCatalog.meleeReach(cpu, stats);
   const ready = now >= (v.nextMeleeAt || 0);
 

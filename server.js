@@ -78,6 +78,7 @@ const STAFF_DAMAGE = 15;
 const STAFF_KNOCKBACK_PX = 70;
 const STAFF_COOLDOWN_MS = 800;
 const STAFF_RANGE_SCALE = 1.5;
+const STAFF_SWING_RANGE_SCALE = 2.25;
 const SWORD_COOLDOWN_MS = 0;
 const SWORD_SWING_MS = 160;
 const MIN_MELEE_COOLDOWN_MS = 300;
@@ -2150,8 +2151,9 @@ io.on("connection", (socket) => {
         const spit = createVenomSpit(player, weaponStats, PLAYER_BODY_W, now);
         if (spit) room.projectiles.push({ ...spit, targetIdx: idx === 0 ? 1 : 0 });
         player.meleeSnakeSeq = (player.meleeSnakeSeq || 0) + 1;
-        killSnakesIn(room.snakes, meleeSnakeArea(player, weaponStats, PLAYER_BODY_W, PLAYER_BODY_H), roomPlatforms(room), bodyRect(player), `melee:${idx}:${player.meleeSnakeSeq}`);
-        if (meleeConnects(player, enemy, weaponStats, PLAYER_BODY_H) && !platformBlocksHit(room, player, enemy)) {
+        const swingStats = weaponStats.id === "staff" ? { ...weaponStats, rangeScale: STAFF_SWING_RANGE_SCALE } : weaponStats;
+        killSnakesIn(room.snakes, meleeSnakeArea(player, swingStats, PLAYER_BODY_W, PLAYER_BODY_H), roomPlatforms(room), bodyRect(player), `melee:${idx}:${player.meleeSnakeSeq}`);
+        if (meleeConnects(player, enemy, swingStats, PLAYER_BODY_H) && !platformBlocksHit(room, player, enemy)) {
           applyWeaponHit(room, idx, weaponStats, now, player.facing || 1);
         }
       }
